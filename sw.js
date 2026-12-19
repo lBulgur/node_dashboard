@@ -1,5 +1,5 @@
 // AUTO-GENERATED BUILD_HASH — do not edit manually
-const BUILD_HASH = '7ef11d00';
+const BUILD_HASH = '1ed0c807';
 
 const CACHE_NAME = `node-${BUILD_HASH}`;
 
@@ -7,6 +7,8 @@ const urlsToCache = [
   './',
   './index.html',
   './app.js',
+  './live.js',
+  './demo.js',
   './chart.min.js',
   './manifest.json'
 ];
