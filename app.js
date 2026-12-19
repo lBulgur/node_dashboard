@@ -24,11 +24,15 @@ const UUID_STAT  = 'b4250007-1141-4123-8ff6-334d52bc6603';
 
 const CONFIG_LOAD_TIMEOUT_MS = 4000;
 const CMD_CONFIRM_TIMEOUT_MS = 5000;
+const RECONNECT_CONNECT_TIMEOUT_MS = 10000;
 const CFG_BUSY_RETRY_DELAY_MS = 1500;
 const CFG_BUSY_MAX_RETRIES = 2;
 const RECONNECT_DELAYS_MS = [800, 1500, 2500];
 const MAX_JSON_BUFFER = 8192;
 const BLE_WRITE_CHUNK_SIZE = 200;
+const MAX_THRESHOLD_VALUE = 100000;
+const MAX_VOLUME_PER_PULSE = 1000;
+const MAX_PULSE_COUNT = 4294967295; // 2^32 - 1 (uint32_t)
 
 let device = null;
 let gatt = null;
@@ -43,12 +47,15 @@ let disconnectTimer = null;
 let dfuInProgress = false;
 let manualDisconnect = false;
 let reconnecting = false;
+let connectAttemptId = 0;
+let reconnectRunId = 0;
 let currentViewId = 'view-connect';
 
 let configVersion = 0;      // Inkrementiert nur bei gültiger Top-Level-Config
 let hasValidConfig = false;
 let logVersion = 0;         // Inkrementiert bei Error-Log-Antwort
 let cfgBusyCount = 0;       // Inkrementiert bei statusChar === 'cfg_busy'
+let cfgErrorLog = [];       // Gesammelte Feldnamen aus statusChar 'cfg_err:<feld>'
 let lastConfig = {};
 
 let ltCommandInProgress = false;
@@ -328,17 +335,43 @@ async function subscribeNotifications(resubscribe = false) {
     chars.stat.addEventListener('characteristicvaluechanged', onStatusCharChanged);
 }
 
+function withTimeout(promise, ms, message) {
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+    });
+    return Promise.race([
+        Promise.resolve(promise).finally(() => clearTimeout(timer)),
+        timeoutPromise
+    ]);
+}
+
 async function connectGattAndSubscribe() {
     if (!device) throw new Error('Kein Gerät ausgewählt.');
 
+    const myGen = ++connectAttemptId;
     detachCharListeners();
     configBuffer = "";
     liveBuffer = "";
 
-    gatt = await device.gatt.connect();
-    svc = await gatt.getPrimaryService(UUID_SVC);
+    device.removeEventListener('gattserverdisconnected', onDisconnected);
+    device.addEventListener('gattserverdisconnected', onDisconnected);
 
-    chars = {
+    const server = await device.gatt.connect();
+    if (myGen !== connectAttemptId) {
+        try { if (server && server.connected) server.disconnect(); } catch (_) {}
+        throw new Error('Verbindungsversuch abgebrochen.');
+    }
+    gatt = server;
+
+    const primarySvc = await gatt.getPrimaryService(UUID_SVC);
+    if (myGen !== connectAttemptId) {
+        try { if (server && server.connected) server.disconnect(); } catch (_) {}
+        throw new Error('Verbindungsversuch abgebrochen.');
+    }
+    svc = primarySvc;
+
+    const newChars = {
         live: await svc.getCharacteristic(UUID_LIVE),
         mode: await svc.getCharacteristic(UUID_MODE),
         sens: await svc.getCharacteristic(UUID_SENS),
@@ -347,8 +380,18 @@ async function connectGattAndSubscribe() {
         conf: await svc.getCharacteristic(UUID_CONF),
         stat: await svc.getCharacteristic(UUID_STAT)
     };
+    if (myGen !== connectAttemptId) {
+        try { if (server && server.connected) server.disconnect(); } catch (_) {}
+        throw new Error('Verbindungsversuch abgebrochen.');
+    }
+    chars = newChars;
 
     await subscribeNotifications(false);
+    if (myGen !== connectAttemptId) {
+        detachCharListeners();
+        try { if (server && server.connected) server.disconnect(); } catch (_) {}
+        throw new Error('Verbindungsversuch abgebrochen.');
+    }
     resetDisconnectTimer();
 }
 
@@ -402,16 +445,22 @@ function resetDisconnectTimer() {
 }
 
 function silentDisconnect() {
-    manualDisconnect = true;
+    connectAttemptId++;
     clearTimeout(disconnectTimer);
     detachCharListeners();
-    try {
-        if (gatt && gatt.connected) gatt.disconnect();
-    } catch (_) {}
-    // Falls kein gattserverdisconnected feuert (weil bereits getrennt), Flag zurücksetzen
-    if (!gatt || !gatt.connected) {
-        manualDisconnect = false;
+    if (device) {
+        device.removeEventListener('gattserverdisconnected', onDisconnected);
     }
+    try {
+        if (gatt) gatt.disconnect();
+    } catch (_) {}
+    try {
+        if (device && device.gatt && device.gatt !== gatt) device.gatt.disconnect();
+    } catch (_) {}
+    gatt = null;
+    svc = null;
+    chars = {};
+    manualDisconnect = false;
 }
 
 async function connectBLE() {
@@ -423,6 +472,7 @@ async function connectBLE() {
 
     try {
         hideConnBanner();
+        reconnectRunId++;
         reconnecting = false;
         dfuInProgress = false;
         manualDisconnect = false;
@@ -479,9 +529,18 @@ async function connectBLE() {
         if (e && e.name === 'NotFoundError') {
             // Nutzer hat die Geräteauswahl abgebrochen
             hideStatusBox('connect-status');
-        } else if (!reconnecting) {
-            console.error("BLE-Verbindungsfehler:", e);
-            setStatusBox('connect-status', 'Verbindungsfehler: ' + (e.message || e), 'error');
+        } else {
+            // Bei Zwangstrennung während connectGattAndSubscribe kann der Promise vor
+            // gattserverdisconnected ablehnen -> kurz warten, ob onDisconnected übernimmt
+            if (!reconnecting && device && !manualDisconnect && !dfuInProgress && (!gatt || !gatt.connected)) {
+                await sleep(50);
+            }
+            if (reconnecting || isConnected()) {
+                hideStatusBox('connect-status');
+            } else {
+                console.error("BLE-Verbindungsfehler:", e);
+                setStatusBox('connect-status', 'Verbindungsfehler: ' + (e.message || e), 'error');
+            }
         }
     } finally {
         if (connectBtn) {
@@ -492,6 +551,7 @@ async function connectBLE() {
 }
 
 async function manualReconnect() {
+    reconnectRunId++;
     reconnecting = false;
     dfuInProgress = false;
     hideConnBanner();
@@ -502,6 +562,7 @@ async function manualReconnect() {
 }
 
 function returnToConnectView() {
+    reconnectRunId++;
     reconnecting = false;
     dfuInProgress = false;
     hideConnBanner();
@@ -528,6 +589,10 @@ function handleStatus(ev) {
         cfgBusyCount++;
         showToast('Node beschäftigt, bitte kurz warten', 3500);
         notifyWaiters(busyWaiters, 'busy');
+    } else if (status.startsWith('cfg_err:')) {
+        const field = status.slice('cfg_err:'.length).trim() || 'unbekannt';
+        cfgErrorLog.push(field);
+        console.warn("Konfigurationsfehler vom Node abgelehnt:", field);
     } else if (status === 'warmup') {
         if (btn && testInProgress) btn.textContent = 'Aufwärmen...';
         if (resultDiv && testInProgress) {
@@ -876,49 +941,50 @@ function applyConfig(config) {
         }
     }
 
-    // --- Sensor-Status-Banner ---
-    if (config.sensorState === 'active' && sensorMetadata.length > 0) {
-        const names = sensorMetadata.filter(s => s.name !== 'Battery').map(s => escapeHTML(s.data)).join(', ');
-        setSensorStatusBox(`<span style="color:#107c10; font-weight:600;">Sensor aktiv:</span> ${names}`, 'success');
-    } else {
-        setSensorStatusBox('<span style="color:#8a6d3b; font-weight:600;">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
-    }
-
-    // --- Sensor-Config-Felder ---
-    const sel = document.getElementById('sc-sensor-type');
-    sel.innerHTML = "";
-    if (Array.isArray(config.sTypes)) {
-        config.sTypes.forEach(st => {
-            const opt = document.createElement('option');
-            opt.value = st.id;
-            opt.textContent = st.n;
-            sel.appendChild(opt);
-        });
-    }
-    if (config.sensorType && sel.querySelector(`option[value="${config.sensorType}"]`)) {
-        sel.value = String(config.sensorType);
-    } else if (sel.options.length > 0) {
-        sel.value = sel.options[0].value;
-    }
-    updateSensorHints(parseInt(sel.value, 10));
-
-    // HMC5883L-Felder
-    if (config.sensorType === 6) {
-        document.getElementById('sc-volume-per-pulse').value = (typeof config.volumePerPulse === 'number' && config.volumePerPulse > 0) ? config.volumePerPulse : 0.01;
-        document.getElementById('sc-pulse-count').value = (typeof config.pulseCount === 'number' && config.pulseCount >= 0) ? config.pulseCount : 0;
-        const calStatus = document.getElementById('sc-hmc-cal-status');
-        if (config.magCalibrated) {
-            calStatus.textContent = "Kalibriert (Schwelle: " + (Number(config.magThreshold) || 0).toFixed(1) + " µT)";
-            calStatus.style.color = "#107c10";
+    // --- Sensor-Status-Banner & Sensor-Config-Felder (nicht überschreiben während Speichern läuft) ---
+    if (!sensorSaveInProgress) {
+        if (config.sensorState === 'active' && sensorMetadata.length > 0) {
+            const names = sensorMetadata.filter(s => s.name !== 'Battery').map(s => escapeHTML(s.data)).join(', ');
+            setSensorStatusBox(`<span style="color:#107c10; font-weight:600;">Sensor aktiv:</span> ${names}`, 'success');
         } else {
-            calStatus.textContent = "Nicht kalibriert";
-            calStatus.style.color = "#d83b01";
+            setSensorStatusBox('<span style="color:#8a6d3b; font-weight:600;">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
         }
-    }
 
-    // DS18B20-Felder
-    if (config.sensorType === 8 && Array.isArray(config.ds18b20_probes)) {
-        renderDS18B20Probes(config.ds18b20_probes);
+        const sel = document.getElementById('sc-sensor-type');
+        sel.innerHTML = "";
+        if (Array.isArray(config.sTypes)) {
+            config.sTypes.forEach(st => {
+                const opt = document.createElement('option');
+                opt.value = st.id;
+                opt.textContent = st.n;
+                sel.appendChild(opt);
+            });
+        }
+        if (config.sensorType && sel.querySelector(`option[value="${config.sensorType}"]`)) {
+            sel.value = String(config.sensorType);
+        } else if (sel.options.length > 0) {
+            sel.value = sel.options[0].value;
+        }
+        updateSensorHints(parseInt(sel.value, 10));
+
+        // HMC5883L-Felder
+        if (config.sensorType === 6) {
+            document.getElementById('sc-volume-per-pulse').value = (typeof config.volumePerPulse === 'number' && config.volumePerPulse > 0) ? config.volumePerPulse : 0.01;
+            document.getElementById('sc-pulse-count').value = (typeof config.pulseCount === 'number' && config.pulseCount >= 0) ? config.pulseCount : 0;
+            const calStatus = document.getElementById('sc-hmc-cal-status');
+            if (config.magCalibrated) {
+                calStatus.textContent = "Kalibriert (Schwelle: " + (Number(config.magThreshold) || 0).toFixed(1) + " µT)";
+                calStatus.style.color = "#107c10";
+            } else {
+                calStatus.textContent = "Nicht kalibriert";
+                calStatus.style.color = "#d83b01";
+            }
+        }
+
+        // DS18B20-Felder
+        if (config.sensorType === 8 && Array.isArray(config.ds18b20_probes)) {
+            renderDS18B20Probes(config.ds18b20_probes);
+        }
     }
 
     // Schwellwert-Felder dynamisch rendern (nur Sensor-Kanäle, ohne Batterie)
@@ -957,7 +1023,7 @@ function renderThresholdFields(channels) {
             <div class="input-group">
                 <label>${escapeHTML(ch.data)} – Schwellwert (${escapeHTML(ch.unit)})</label>
                 <input type="number" class="thr-input" data-id="${escapeHTML(String(ch.id))}"
-                       value="${thrVal}" step="any" min="0" required>
+                       value="${thrVal}" step="any" min="0" max="${MAX_THRESHOLD_VALUE}" required>
             </div>`;
     });
 }
@@ -1024,7 +1090,8 @@ function clearFieldError(inputEl) {
     if (!inputEl) return;
     inputEl.classList.remove('input-error');
     const group = inputEl.closest('.input-group');
-    const scope = group || inputEl.parentNode;
+    const sensorRow = inputEl.closest('.sensor-row');
+    const scope = group || (sensorRow && sensorRow.parentNode) || inputEl.parentNode;
     if (!scope) return;
     const errEl = scope.querySelector(`.field-error[data-for="${inputEl.id || inputEl.dataset.id || ''}"]`)
         || (inputEl.nextElementSibling && inputEl.nextElementSibling.classList.contains('field-error') ? inputEl.nextElementSibling : null);
@@ -1042,12 +1109,79 @@ function setFieldError(inputEl, message) {
     err.textContent = message;
 
     const group = inputEl.closest('.input-group');
+    const sensorRow = inputEl.closest('.sensor-row');
     if (group && inputEl.parentNode !== group) {
         // Z. B. Input innerhalb eines Flex-Containers -> direkt unterhalb im .input-group einfügen
         group.appendChild(err);
+    } else if (sensorRow && sensorRow.parentNode) {
+        sensorRow.insertAdjacentElement('afterend', err);
     } else if (inputEl.parentNode) {
         inputEl.insertAdjacentElement('afterend', err);
     }
+}
+
+const CFG_ERR_FIELD_INFO = {
+    json:              { label: 'JSON-Format', form: null },
+    node_name:         { label: 'Gerätename', form: 'longterm', inputId: 'lt-nodename', msg: 'Gerätename vom Node abgelehnt.' },
+    project:           { label: 'Projekt', form: 'longterm', inputId: 'lt-project', msg: 'Projekt vom Node abgelehnt.' },
+    location:          { label: 'Installationsort', form: 'longterm', inputId: 'lt-location', msg: 'Installationsort vom Node abgelehnt.' },
+    nodeID:            { label: 'Knoten-ID', form: 'longterm', inputId: 'lt-nodeid', msg: 'Knoten-ID vom Node abgelehnt (erlaubt: 1–254).' },
+    sleepMs:           { label: 'Schlaf-Intervall', form: 'longterm', inputId: 'lt-sleep', msg: 'Schlaf-Intervall vom Node abgelehnt (erlaubt: 60–7200 s).' },
+    minUpdate:         { label: 'Sende-Intervall-Max', form: 'longterm', inputId: 'lt-minUpdate', msg: 'Sende-Intervall vom Node abgelehnt (erlaubt: 1–30).' },
+    minUpdateInterval: { label: 'Sende-Intervall-Max', form: 'longterm', inputId: 'lt-minUpdate', msg: 'Sende-Intervall vom Node abgelehnt (erlaubt: 1–30).' },
+    sampleCount:       { label: 'Proben pro Messung', form: 'longterm', inputId: 'lt-samples', msg: 'Probenanzahl vom Node abgelehnt (erlaubt: 1–20).' },
+    has_battery:       { label: 'Batteriemessung', form: 'longterm', inputId: 'lt-has-battery', msg: 'Batterie-Option vom Node abgelehnt.' },
+    thresholds:        { label: 'Schwellwerte', form: 'longterm', selector: '#lt-threshold-fields .thr-input', msg: 'Schwellwert vom Node abgelehnt (erlaubt: 0–100000).' },
+    sensorType:        { label: 'Aktiver Sensor', form: 'sensor', inputId: 'sc-sensor-type', msg: 'Sensortyp vom Node abgelehnt.' },
+    volumePerPulse:    { label: 'Volumen pro Impuls', form: 'sensor', inputId: 'sc-volume-per-pulse', msg: 'Volumen pro Impuls vom Node abgelehnt (erlaubt: > 0 bis 1000).' },
+    pulseCount:        { label: 'Impulszähler', form: 'sensor', inputId: 'sc-pulse-count', msg: 'Impulszähler vom Node abgelehnt (erlaubt: 0–4294967295).' },
+    contMode:          { label: 'Dauermodus', form: null },
+    trigA:             { label: 'Trigger dB(A)', form: null },
+    trigLow:           { label: 'Trigger Bass', form: null },
+    trigLockS:         { label: 'Trigger-Sperrzeit', form: null }
+};
+
+function applyRejectedFieldErrors(fields, formType) {
+    const containerSel = (formType === 'longterm') ? '#view-longterm-setup' : '#view-sensor-setup';
+    clearFieldErrors(containerSel);
+
+    const labels = [];
+    let firstInvalid = null;
+
+    (fields || []).forEach(field => {
+        const info = CFG_ERR_FIELD_INFO[field];
+        const label = info ? info.label : field;
+        if (!labels.includes(label)) labels.push(label);
+
+        if (!info || info.form !== formType) return;
+        if (info.inputId) {
+            const el = document.getElementById(info.inputId);
+            if (el) {
+                setFieldError(el, info.msg);
+                if (!firstInvalid) firstInvalid = el;
+            }
+        } else if (info.selector) {
+            const inputs = Array.from(document.querySelectorAll(info.selector));
+            const outOfRange = inputs.filter(inp => {
+                const v = parseStrictFloat(inp.value);
+                return v === null || v < 0 || v > MAX_THRESHOLD_VALUE;
+            });
+            const targets = outOfRange.length > 0 ? outOfRange : inputs;
+            targets.forEach(inp => {
+                setFieldError(inp, info.msg);
+                if (!firstInvalid) firstInvalid = inp;
+            });
+        }
+    });
+
+    if (firstInvalid) {
+        if (typeof firstInvalid.focus === 'function') firstInvalid.focus();
+        if (typeof firstInvalid.scrollIntoView === 'function') {
+            firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+
+    return labels.join(', ') || 'unbekannt';
 }
 
 function clearFieldErrors(containerSelector) {
@@ -1094,8 +1228,8 @@ function validateLongtermForm() {
     const thrInputs = document.querySelectorAll('#lt-threshold-fields .thr-input');
     thrInputs.forEach(inp => {
         const val = parseStrictFloat(inp.value);
-        if (val === null || val < 0) {
-            fail(inp, 'Bitte eine gültige Zahl ≥ 0 eingeben.');
+        if (val === null || val < 0 || val > MAX_THRESHOLD_VALUE) {
+            fail(inp, `Bitte eine gültige Zahl zwischen 0 und ${MAX_THRESHOLD_VALUE} eingeben.`);
         } else {
             thresholds[inp.dataset.id] = val;
         }
@@ -1134,7 +1268,10 @@ function validateSensorForm() {
 
     const sel = document.getElementById('sc-sensor-type');
     const sType = parseStrictInt(sel.value);
-    if (sType === null || sType < 1) {
+    const validTypeIds = (Array.isArray(lastConfig.sTypes) && lastConfig.sTypes.length > 0)
+        ? lastConfig.sTypes.map(st => st.id)
+        : null;
+    if (sType === null || sType < 1 || (validTypeIds ? !validTypeIds.includes(sType) : sType > 10)) {
         fail(sel, 'Bitte einen gültigen Sensortyp auswählen.');
     }
 
@@ -1143,16 +1280,16 @@ function validateSensorForm() {
     if (sType === 6) {
         const volEl = document.getElementById('sc-volume-per-pulse');
         const vol = parseStrictFloat(volEl.value);
-        if (vol === null || vol <= 0) {
-            fail(volEl, 'Bitte eine Zahl > 0 eingeben.');
+        if (vol === null || vol <= 0 || vol > MAX_VOLUME_PER_PULSE) {
+            fail(volEl, `Bitte eine Zahl > 0 und ≤ ${MAX_VOLUME_PER_PULSE} eingeben.`);
         } else {
             settings.volumePerPulse = vol;
         }
 
         const pulseEl = document.getElementById('sc-pulse-count');
         const pulse = parseStrictInt(pulseEl.value);
-        if (pulse === null || pulse < 0) {
-            fail(pulseEl, 'Bitte eine Ganzzahl ≥ 0 eingeben.');
+        if (pulse === null || pulse < 0 || pulse > MAX_PULSE_COUNT) {
+            fail(pulseEl, `Bitte eine Ganzzahl zwischen 0 und ${MAX_PULSE_COUNT} eingeben.`);
         } else {
             settings.pulseCount = pulse;
         }
@@ -1179,13 +1316,83 @@ function validateSensorForm() {
 
 // --- BEFEHLE (COMMANDS) ---
 
+function approxEqualFloat(a, b) {
+    if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) {
+        return false;
+    }
+    const tol = Math.max(1e-4, Math.abs(b) * 1e-4);
+    return Math.abs(a - b) <= tol;
+}
+
+function matchesFirmwareString(returned, sent, maxBytes) {
+    if (typeof returned !== 'string' || typeof sent !== 'string') return false;
+    const sentBytes = encodeText(sent);
+    if (sentBytes.length <= maxBytes) return returned === sent;
+    const truncated = new TextDecoder().decode(sentBytes.slice(0, maxBytes)).replace(/\uFFFD+$/, '');
+    return returned === truncated || returned.startsWith(truncated);
+}
+
+function verifyLongtermConfig(cfg, cmd, newSettings) {
+    if (!cfg || typeof cfg !== 'object') return false;
+    const expectedActive = (cmd === 'start_lt');
+    if (cfg.lt_active !== expectedActive) return false;
+    if (cmd !== 'start_lt' || !newSettings) return true;
+
+    if (!matchesFirmwareString(cfg.node_name, newSettings.node_name, 19)) return false;
+    if (!matchesFirmwareString(cfg.project, newSettings.project, 15)) return false;
+    if (!matchesFirmwareString(cfg.location, newSettings.location, 15)) return false;
+    if (cfg.nodeID !== newSettings.nodeID) return false;
+    if (cfg.sleepMs !== newSettings.sleepMs) return false;
+
+    const returnedMinUpd = (cfg.minUpdate !== undefined) ? cfg.minUpdate : cfg.minUpdateInterval;
+    if (returnedMinUpd !== newSettings.minUpdateInterval) return false;
+    if (cfg.sampleCount !== newSettings.sampleCount) return false;
+    if (Boolean(cfg.has_battery) !== Boolean(newSettings.has_battery)) return false;
+
+    if (newSettings.thresholds && typeof newSettings.thresholds === 'object') {
+        const sensors = Array.isArray(cfg.sensors) ? cfg.sensors : [];
+        for (const [idStr, expectedVal] of Object.entries(newSettings.thresholds)) {
+            const match = sensors.find(s => String(s.id) === String(idStr));
+            if (!match || !approxEqualFloat(Number(match.thr), expectedVal)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+function verifySensorConfig(cfg, newSettings) {
+    if (!cfg || typeof cfg !== 'object' || !newSettings) return false;
+    if (cfg.sensorType !== newSettings.sensorType) return false;
+
+    if (newSettings.volumePerPulse !== undefined) {
+        if (!approxEqualFloat(Number(cfg.volumePerPulse), newSettings.volumePerPulse)) return false;
+    }
+    if (newSettings.pulseCount !== undefined) {
+        if (cfg.pulseCount !== newSettings.pulseCount) return false;
+    }
+    if (Array.isArray(newSettings.ds18b20_probes) && Array.isArray(cfg.ds18b20_probes)) {
+        const maxCheck = Math.min(newSettings.ds18b20_probes.length, cfg.ds18b20_probes.length);
+        for (let i = 0; i < maxCheck; i++) {
+            const sent = newSettings.ds18b20_probes[i];
+            const got = cfg.ds18b20_probes.find(p => p.addr === sent.addr) || cfg.ds18b20_probes[i];
+            if (!got || !matchesFirmwareString(got.label || '', sent.label || '', 15)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 async function executeQueuedCommand({ writeAction, verifyConfig = null, onStatus = null }) {
     for (let busyAttempt = 0; busyAttempt <= CFG_BUSY_MAX_RETRIES; busyAttempt++) {
         const busyBefore = cfgBusyCount;
+        const errBefore = cfgErrorLog.length;
         const versionBefore = configVersion;
 
         await writeAction();
 
+        const versionAfterWrite = configVersion;
         const outcome = await waitForConfigOrBusy(versionBefore, busyBefore, CMD_CONFIRM_TIMEOUT_MS);
         if (outcome === 'disconnected' || !isConnected()) {
             return { ok: false, disconnected: true };
@@ -1201,8 +1408,46 @@ async function executeQueuedCommand({ writeAction, verifyConfig = null, onStatus
             return { ok: false, busy: true };
         }
 
+        const getRejectedFields = () => Array.from(new Set(cfgErrorLog.slice(errBefore)));
+
         if (outcome === 'config') {
+            const rejectedFields = getRejectedFields();
+            if (rejectedFields.length > 0) {
+                return { ok: false, rejected: true, rejectedFields };
+            }
+            if (verifyConfig && !verifyConfig(lastConfig)) {
+                // Falls während writeAction() bereits ein Zwischen-Push kam (z.B. cfgReset-Clear vor writeCmd),
+                // noch auf den Config-Push des eigentlichen Befehls warten.
+                if (versionAfterWrite > versionBefore) {
+                    const nextOutcome = await waitForConfigOrBusy(versionAfterWrite, busyBefore, CMD_CONFIRM_TIMEOUT_MS);
+                    if (nextOutcome === 'disconnected' || !isConnected()) {
+                        return { ok: false, disconnected: true };
+                    }
+                    if (nextOutcome === 'busy' || cfgBusyCount > busyBefore) {
+                        if (busyAttempt < CFG_BUSY_MAX_RETRIES) {
+                            if (onStatus) onStatus('Node beschäftigt – versuche automatisch erneut...');
+                            await sleep(CFG_BUSY_RETRY_DELAY_MS);
+                            if (!isConnected()) return { ok: false, disconnected: true };
+                            continue;
+                        }
+                        return { ok: false, busy: true };
+                    }
+                    const nextRejected = getRejectedFields();
+                    if (nextRejected.length > 0) {
+                        return { ok: false, rejected: true, rejectedFields: nextRejected };
+                    }
+                    if (nextOutcome === 'config' && verifyConfig(lastConfig)) {
+                        return { ok: true };
+                    }
+                }
+                return { ok: false, mismatch: true };
+            }
             return { ok: true };
+        }
+
+        const rejectedBeforePing = getRejectedFields();
+        if (rejectedBeforePing.length > 0) {
+            return { ok: false, rejected: true, rejectedFields: rejectedBeforePing };
         }
 
         // Timeout (~5s): Puffer zurücksetzen, einmal Config per ping anfordern (weitere 5s)
@@ -1221,6 +1466,10 @@ async function executeQueuedCommand({ writeAction, verifyConfig = null, onStatus
         const retryOutcome = await waitForConfigUpdate(retryVersion, CMD_CONFIRM_TIMEOUT_MS);
         if (retryOutcome === 'disconnected' || !isConnected()) {
             return { ok: false, disconnected: true };
+        }
+        const rejectedAfterPing = getRejectedFields();
+        if (rejectedAfterPing.length > 0) {
+            return { ok: false, rejected: true, rejectedFields: rejectedAfterPing };
         }
         if (retryOutcome === 'config') {
             if (verifyConfig && !verifyConfig(lastConfig)) {
@@ -1268,12 +1517,7 @@ async function sendLTCommand(cmd) {
                 }
                 await writeCmd(cmd);
             },
-            verifyConfig: (cfg) => {
-                const expectedActive = (cmd === 'start_lt');
-                if (cfg.lt_active !== expectedActive) return false;
-                if (cmd === 'start_lt' && newSettings && cfg.nodeID !== newSettings.nodeID) return false;
-                return true;
-            },
+            verifyConfig: (cfg) => verifyLongtermConfig(cfg, cmd, newSettings),
             onStatus: (msg) => setStatusBox('lt-load-status', msg, 'info')
         });
 
@@ -1295,6 +1539,9 @@ async function sendLTCommand(cmd) {
         setLongtermFormEnabled(true);
         if (res.busy) {
             setStatusBox('lt-load-status', 'Node ist weiterhin beschäftigt. Bitte kurz warten und erneut versuchen.', 'error');
+        } else if (res.rejected) {
+            const labels = applyRejectedFieldErrors(res.rejectedFields, 'longterm');
+            setStatusBox('lt-load-status', `Einstellung vom Node abgelehnt (${labels}). Bitte Eingaben prüfen.`, 'error');
         } else if (res.mismatch) {
             setStatusBox('lt-load-status', 'Änderung wurde vom Node nicht übernommen. Bitte erneut versuchen.', 'error');
         } else {
@@ -1362,6 +1609,7 @@ function resetAppState() {
     hasValidConfig = false;
     logVersion = 0;
     cfgBusyCount = 0;
+    cfgErrorLog = [];
 
     ltCommandInProgress = false;
     sensorSaveInProgress = false;
@@ -1413,10 +1661,12 @@ async function onDisconnected() {
 
     if (reconnecting) return;
     reconnecting = true;
+    const myRunId = ++reconnectRunId;
+    hideStatusBox('connect-status');
 
     for (let i = 0; i < RECONNECT_DELAYS_MS.length; i++) {
-        if (manualDisconnect || dfuInProgress || !device) {
-            reconnecting = false;
+        if (myRunId !== reconnectRunId || manualDisconnect || dfuInProgress || !device) {
+            if (myRunId === reconnectRunId) reconnecting = false;
             return;
         }
         const attempt = i + 1;
@@ -1424,19 +1674,35 @@ async function onDisconnected() {
         showConnBanner(`Verbindung getrennt – verbinde erneut (Versuch ${attempt}/${total})...`, 'info', false);
 
         await sleep(RECONNECT_DELAYS_MS[i]);
-        if (manualDisconnect || dfuInProgress || !device) {
-            reconnecting = false;
+        if (myRunId !== reconnectRunId || manualDisconnect || dfuInProgress || !device) {
+            if (myRunId === reconnectRunId) reconnecting = false;
             return;
         }
 
         try {
-            await connectGattAndSubscribe();
+            const connectPromise = connectGattAndSubscribe();
+            connectPromise.catch(() => {});
+            await withTimeout(connectPromise, RECONNECT_CONNECT_TIMEOUT_MS, 'Verbindungs-Timeout');
+            if (myRunId !== reconnectRunId || manualDisconnect || dfuInProgress || !device) {
+                if (myRunId === reconnectRunId) reconnecting = false;
+                return;
+            }
+
             const vBefore = configVersion;
-            await writeCmd('ping');
+            const pingPromise = writeCmd('ping');
+            pingPromise.catch(() => {});
+            await withTimeout(pingPromise, CONFIG_LOAD_TIMEOUT_MS, 'Ping-Timeout');
+
             const outcome = await waitForConfigUpdate(vBefore, CONFIG_LOAD_TIMEOUT_MS);
+            if (myRunId !== reconnectRunId || manualDisconnect || dfuInProgress || !device) {
+                if (myRunId === reconnectRunId) reconnecting = false;
+                return;
+            }
+
             if (outcome === 'config') {
                 reconnecting = false;
                 hideConnBanner();
+                hideStatusBox('connect-status');
                 if (currentViewId === 'view-connect' || currentViewId === 'view-data') {
                     showView('view-main');
                 } else if (currentViewId === 'view-longterm-setup') {
@@ -1448,11 +1714,17 @@ async function onDisconnected() {
                 showToast('Verbindung kurz getrennt (nach Firmware-Update einmal normal) – wieder verbunden', 6000);
                 return;
             }
+            console.warn(`Reconnect Versuch ${attempt}/${total}: keine Konfiguration erhalten (${outcome}).`);
+            silentDisconnect();
         } catch (err) {
+            if (myRunId !== reconnectRunId) return;
             console.warn(`Reconnect Versuch ${attempt}/${total} fehlgeschlagen:`, err);
+            silentDisconnect();
         }
     }
 
+    if (myRunId !== reconnectRunId) return;
+    silentDisconnect();
     reconnecting = false;
     setLongtermFormEnabled(false);
     setSensorFormEnabled(false);
@@ -1464,6 +1736,8 @@ async function onDisconnected() {
 }
 
 function disconnectBLE() {
+    reconnectRunId++;
+    reconnecting = false;
     manualDisconnect = true;
     clearTimeout(disconnectTimer);
     if (gatt && gatt.connected) {
@@ -1566,6 +1840,7 @@ async function saveSensorConfig() {
                 await sleep(400);
                 await writeCmd('save');
             },
+            verifyConfig: (cfg) => verifySensorConfig(cfg, newSettings),
             onStatus: (msg) => setSensorStatusBox(`<span>${escapeHTML(msg)}</span>`, 'info')
         });
 
@@ -1581,6 +1856,11 @@ async function saveSensorConfig() {
         setSensorFormEnabled(true);
         if (res.busy) {
             setSensorStatusBox('<strong>Node ist beschäftigt.</strong> Bitte kurz warten und erneut speichern.', 'error');
+        } else if (res.rejected) {
+            const labels = applyRejectedFieldErrors(res.rejectedFields, 'sensor');
+            setSensorStatusBox(`<strong>Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</strong> Bitte Eingaben prüfen.`, 'error');
+        } else if (res.mismatch) {
+            setSensorStatusBox('<strong>Änderung wurde vom Node nicht übernommen.</strong> Bitte erneut versuchen.', 'error');
         } else {
             setSensorStatusBox('<strong>Speichern konnte nicht bestätigt werden (Timeout).</strong> Bitte Verbindung prüfen oder neu verbinden.', 'error', true);
         }
@@ -1876,16 +2156,40 @@ async function testSensor() {
 
         for (let attempt = 0; attempt <= CFG_BUSY_MAX_RETRIES; attempt++) {
             const busyBefore = cfgBusyCount;
+            const errBefore = cfgErrorLog.length;
 
             await writeConfigJson(testConfig);
             await sleep(400);
+
+            if (cfgErrorLog.length > errBefore) {
+                const rejectedFields = Array.from(new Set(cfgErrorLog.slice(errBefore)));
+                const labels = applyRejectedFieldErrors(rejectedFields, 'sensor');
+                testInProgress = false;
+                clearTimeout(testTimeoutTimer);
+                if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
+                if (resultDiv) {
+                    resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
+                }
+                return;
+            }
 
             if (btn) btn.textContent = 'Wird vorbereitet...';
             if (resultDiv) resultDiv.innerHTML = '<span style="color:#605e5c;">Sensor wird vorbereitet...</span>';
             await writeCmd('test');
 
-            // Kurz prüfen, ob sofort cfg_busy kam
+            // Kurz prüfen, ob sofort cfg_busy oder cfg_err kam
             await sleep(250);
+            if (cfgErrorLog.length > errBefore) {
+                const rejectedFields = Array.from(new Set(cfgErrorLog.slice(errBefore)));
+                const labels = applyRejectedFieldErrors(rejectedFields, 'sensor');
+                testInProgress = false;
+                clearTimeout(testTimeoutTimer);
+                if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
+                if (resultDiv) {
+                    resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
+                }
+                return;
+            }
             if (cfgBusyCount > busyBefore && attempt < CFG_BUSY_MAX_RETRIES) {
                 if (resultDiv) resultDiv.innerHTML = '<span style="color:#605e5c;">Node beschäftigt – starte Test erneut...</span>';
                 await sleep(CFG_BUSY_RETRY_DELAY_MS);
@@ -2046,8 +2350,13 @@ document.getElementById('sc-sensor-type').addEventListener('change', function() 
     updateSensorHints(parseInt(this.value, 10));
 });
 
-// Feldfehler beim Tippen sofort entfernen
+// Feldfehler beim Tippen/Ändern sofort entfernen
 document.addEventListener('input', function(ev) {
+    if (ev.target && ev.target.classList && ev.target.classList.contains('input-error')) {
+        clearFieldError(ev.target);
+    }
+});
+document.addEventListener('change', function(ev) {
     if (ev.target && ev.target.classList && ev.target.classList.contains('input-error')) {
         clearFieldError(ev.target);
     }
