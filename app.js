@@ -869,12 +869,16 @@ function renderDeviceInfo(config) {
     const rows = [];
 
     if (config.fw || config.env) {
-        const fwPart = config.fw ? escapeHTML(String(config.fw)) : '';
-        const envPart = config.env ? escapeHTML(String(config.env)) : '';
-        let valHtml = '';
-        if (fwPart && envPart) valHtml = `${fwPart} (${envPart})`;
-        else valHtml = fwPart || envPart;
-        rows.push(`<div class="device-info-row"><span>Firmware</span><span class="device-info-val">${valHtml}</span></div>`);
+        // Lesbar: "Diffuse vom 19.12.2026"; Commit-Kennung nur als Tooltip
+        const envNames = { diffuse: 'Diffuse', seeed_xiao_nrf52840_sense: 'Standard' };
+        const envRaw = config.env ? String(config.env) : '';
+        const envName = envNames[envRaw] || envRaw;
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(config.fwDate || ''));
+        let label = envName || 'Firmware';
+        if (m) label += ` vom ${m[3]}.${m[2]}.${m[1]}`;
+        else if (config.fw) label += ` (${config.fw})`;
+        const title = config.fw ? ` title="Version ${escapeHTML(String(config.fw))}"` : '';
+        rows.push(`<div class="device-info-row"><span>Firmware</span><span class="device-info-val"${title}>${escapeHTML(label)}</span></div>`);
     }
 
     if (config.lora && typeof config.lora === 'object') {

@@ -185,7 +185,7 @@
         border: 1px solid var(--border);
         border-radius: 8px;
         padding: 10px 14px;
-        margin-bottom: 16px;
+        margin-top: 16px;
         font-size: 0.84em;
         color: var(--text-secondary);
         display: flex;
@@ -342,14 +342,14 @@
             Einstellungen wurden nach dem Update zurückgesetzt – bitte prüfen und speichern.
         </div>
 
-        <div id="device-info" class="device-info hidden"></div>
-
         <button onclick="openSensorConfig()">Sensor konfigurieren</button>
         <button onclick="renderLiveConfig()">Live Messung starten</button>
         <button onclick="openLongtermConfig()">Langzeit Konfiguration</button>
         <button id="btn-open-log" class="secondary" onclick="openLog()">Error-Log</button>
         <button class="secondary" onclick="openDfu()">Firmware Update</button>
         <button class="secondary" onclick="disconnectBLE()">Verbindung trennen</button>
+
+        <div id="device-info" class="device-info hidden"></div>
     </div>
 
     <div id="view-live-setup" class="hidden">
