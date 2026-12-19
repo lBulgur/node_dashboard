@@ -1,5 +1,5 @@
 // AUTO-GENERATED BUILD_HASH — do not edit manually
-const BUILD_HASH = '8c180b2e';
+const BUILD_HASH = '4b24986b';
 
 const CACHE_NAME = `node-${BUILD_HASH}`;
 

@@ -13,8 +13,18 @@
             setInterval(() => reg.update(), 60000);
         });
         let reloading = false;
+        window._pendingSwReload = false;
         navigator.serviceWorker.addEventListener('controllerchange', () => {
-            if (!reloading) { reloading = true; window.location.reload(); }
+            if (reloading) return;
+            if (typeof isBleBusyForReload === 'function' && isBleBusyForReload()) {
+                window._pendingSwReload = true;
+                if (typeof showToast === 'function') {
+                    showToast('App-Update bereit – wird nach dem Trennen geladen.', 5000);
+                }
+                return;
+            }
+            reloading = true;
+            window.location.reload();
         });
     }
     </script>
@@ -133,10 +143,118 @@
 
     button:hover { background: var(--primary-hover); transform: translateY(-1px); }
     button:active { transform: translateY(0); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
+    button:disabled:hover { background: var(--primary); transform: none; }
     button.secondary { background: #edebe9; color: var(--text); }
     button.secondary:hover { background: #e1dfdd; }
+    button.secondary:disabled:hover { background: #edebe9; }
     button.danger { background: var(--danger); }
     button.danger:hover { background: #a4262c; }
+    button.danger:disabled:hover { background: var(--danger); }
+
+    /* Header & Geräteinfo */
+    .node-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+    .node-header h2 {
+        margin: 0;
+        word-break: break-word;
+    }
+    .node-id-badge {
+        background: #eff6fc;
+        color: var(--primary);
+        border: 1px solid #cce4f7;
+        border-radius: 14px;
+        padding: 4px 10px;
+        font-size: 0.82em;
+        font-weight: 700;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+    .node-id-badge.warn {
+        background: #fff3cd;
+        color: #8a6d3b;
+        border-color: #ffc107;
+    }
+    .device-info {
+        background: #f8f9fa;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 14px;
+        margin-bottom: 16px;
+        font-size: 0.84em;
+        color: var(--text-secondary);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+    .device-info-row {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+    .device-info-val {
+        color: var(--text);
+        font-weight: 500;
+    }
+    .device-info-err {
+        color: var(--danger);
+        font-weight: 700;
+    }
+
+    /* Banner & Status-Boxen */
+    .alert-banner,
+    .status-box {
+        border-radius: 8px;
+        padding: 12px 14px;
+        margin-bottom: 15px;
+        font-size: 0.88em;
+        line-height: 1.4;
+        border: 1px solid var(--border);
+        background: #f3f2f1;
+        color: var(--text);
+    }
+    .alert-info {
+        background: #eff6fc;
+        border-color: #b3d6f2;
+        color: #004578;
+    }
+    .alert-warning {
+        background: #fff3cd;
+        border-color: #ffc107;
+        color: #664d03;
+        font-weight: 600;
+    }
+    .alert-error {
+        background: #fed9cc;
+        border-color: var(--danger);
+        color: #8a2400;
+    }
+    .status-box button,
+    .alert-banner button {
+        margin: 10px 0 0 0;
+        padding: 10px 16px;
+        font-size: 14px;
+    }
+
+    /* Feld-Validierung */
+    input.input-error,
+    select.input-error {
+        border-color: var(--danger);
+        box-shadow: 0 0 0 2px rgba(216, 59, 1, 0.15);
+        margin-bottom: 4px;
+    }
+    .field-error {
+        color: var(--danger);
+        font-size: 0.82em;
+        font-weight: 500;
+        margin: 0 0 14px 2px;
+    }
 
     /* Status Badges */
     .status-badge { 
@@ -201,20 +319,35 @@
 <body>
 
 <div class="card">
+    <div id="conn-banner" class="alert-banner hidden">
+        <div id="conn-banner-text"></div>
+        <button id="conn-banner-btn" class="hidden" onclick="manualReconnect()">Neu verbinden</button>
+    </div>
+
     <div id="view-connect">
         <h2>SensorNode</h2>
         <p>Bitte verbinde dich mit deinem Sensor über Bluetooth.</p>
-        <button onclick="connectBLE()">Mit Gerät verbinden</button>
+        <div id="connect-status" class="status-box hidden"></div>
+        <button id="btn-connect" onclick="connectBLE()">Mit Gerät verbinden</button>
     </div>
 
     <div id="view-main" class="hidden">
-        <h2 id="display-node-name">Gerät</h2>
+        <div class="node-header">
+            <h2 id="display-node-name">Gerät</h2>
+            <span id="display-node-id" class="node-id-badge hidden"></span>
+        </div>
         <span id="lt-status" class="status-badge">...</span>
+
+        <div id="cfg-reset-banner" class="alert-banner alert-warning hidden">
+            Einstellungen wurden nach dem Update zurückgesetzt – bitte prüfen und speichern.
+        </div>
+
+        <div id="device-info" class="device-info hidden"></div>
 
         <button onclick="openSensorConfig()">Sensor konfigurieren</button>
         <button onclick="renderLiveConfig()">Live Messung starten</button>
         <button onclick="openLongtermConfig()">Langzeit Konfiguration</button>
-        <button class="secondary" onclick="openLog()">Error-Log</button>
+        <button id="btn-open-log" class="secondary" onclick="openLog()">Error-Log</button>
         <button class="secondary" onclick="openDfu()">Firmware Update</button>
         <button class="secondary" onclick="disconnectBLE()">Verbindung trennen</button>
     </div>
@@ -225,10 +358,12 @@
             Kein Sensor konfiguriert. Bitte erst unter <strong>Sensor konfigurieren</strong> einen Sensor ausw&auml;hlen und speichern.
         </div>
         <p>W&auml;hle die Sensoren aus:</p>
-        <div id="live-sensor-options" class="sensor-selection"></div> ...
-        
-        <label for="live-interval">Messintervall (Sekunden):</label>
-        <input type="number" id="live-interval" value="1.0" min="0.2" max="10" step="0.1">
+        <div id="live-sensor-options" class="sensor-selection"></div>
+
+        <div class="input-group">
+            <label for="live-interval">Messintervall (Sekunden):</label>
+            <input type="number" id="live-interval" value="1.0" min="0.2" max="10" step="0.1">
+        </div>
         
         <button onclick="startLive('chart')">Start: Graphen-Ansicht</button>
         <button onclick="startLive('table')">Start: Tabellen-Ansicht</button>
@@ -286,14 +421,14 @@
         <div class="input-group">
             <label>Impulszähler</label>
             <div style="display:flex; gap:10px; align-items:center; margin-bottom:15px;">
-                <input type="number" id="sc-pulse-count" value="0" min="0" style="flex:1">
+                <input type="number" id="sc-pulse-count" value="0" min="0" step="1" style="flex:1; margin-bottom:0;">
                 <button class="secondary" style="width:auto; margin:0; padding:10px 15px;" onclick="document.getElementById('sc-pulse-count').value='0'">Reset</button>
             </div>
         </div>
         <div style="margin-bottom:15px;">
             <span id="sc-hmc-cal-status" style="font-weight:600;"></span>
         </div>
-        <button class="secondary" onclick="sendCalibrate()">Magnetometer kalibrieren</button>
+        <button id="btn-sc-cal" class="secondary" onclick="sendCalibrate()">Magnetometer kalibrieren</button>
     </div>
     <div id="sc-ds18b20-config" class="hidden">
         <div class="hint-box">
@@ -301,7 +436,7 @@
             <br><strong>Tipp:</strong> Fühler anfassen &rarr; Temperatur steigt &rarr; so identifizieren.
         </div>
         <div style="margin-bottom:15px;">
-            <button class="secondary" style="margin:0;" onclick="scanDS18B20()">Sensoren suchen</button>
+            <button id="btn-sc-ds-scan" class="secondary" style="margin:0;" onclick="scanDS18B20()">Sensoren suchen</button>
         </div>
         <div id="sc-ds-probe-list"></div>
     </div>
@@ -313,16 +448,18 @@
     <div id="sc-test-result" style="background:#f8f9fa; border:1px solid #edebe9; border-radius:8px; padding:12px 15px; margin-bottom:15px; min-height:40px;">
         <span style="color:#605e5c;">Noch kein Test durchgeführt.</span>
     </div>
-    <button class="secondary" onclick="testSensor()">Sensor testen</button>
+    <button id="btn-sc-test" class="secondary" onclick="testSensor()">Sensor testen</button>
 
     <div class="button-group" style="margin-top: 30px;">
-        <button onclick="saveSensorConfig()">Speichern</button>
+        <button id="btn-sc-save" onclick="saveSensorConfig()">Speichern</button>
         <button class="secondary" onclick="showView('view-main')">Zurück</button>
     </div>
     </div>
 
     <div id="view-longterm-setup" class="hidden">
     <h3>Langzeit-Einstellungen</h3>
+
+    <div id="lt-load-status" class="status-box hidden"></div>
 
     <div class="input-group">
         <label>Gerätename</label>
@@ -340,8 +477,8 @@
     </div>
 
     <div class="input-group">
-        <label>Knoten-ID</label>
-        <input type="number" id="lt-nodeid">
+        <label>Knoten-ID (1–254)</label>
+        <input type="number" id="lt-nodeid" min="1" max="254" step="1" required placeholder="1–254">
     </div>
 
     <div class="input-group">
@@ -373,8 +510,8 @@
     <div id="lt-threshold-fields"></div>
 
     <div class="button-group" style="margin-top: 30px;">
-        <button onclick="sendLTCommand('start_lt')">Speichern & Starten</button>
-        <button class="danger" onclick="sendLTCommand('stop_lt')">Messung Stoppen</button>
+        <button id="btn-lt-save" onclick="sendLTCommand('start_lt')">Speichern & Starten</button>
+        <button id="btn-lt-stop" class="danger" onclick="sendLTCommand('stop_lt')">Messung Stoppen</button>
         <button class="secondary" onclick="showView('view-main')">Zurück</button>
     </div>
 </div>
@@ -391,6 +528,7 @@
         <button onclick="rebootToBootloader()">Bootloader starten</button>
         <button class="secondary" onclick="showView('view-main')">Zurück</button>
     </div>
+    <button id="dfu-reconnect-btn" class="hidden" style="margin-top:15px;" onclick="returnToConnectView()">Neu verbinden</button>
     </div>
 
     <div id="view-log" class="hidden">
