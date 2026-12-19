@@ -3,6 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f3f2f1" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)">
     <title>SensorNode Dashboard</title>
     <link rel="manifest" href="manifest.json">
     <script src="chart.min.js"></script>
@@ -29,164 +32,379 @@
     }
     </script>
     <style>
-    :root { 
-        --primary: #0078d4; 
+    /* =================================================================
+       FARBEN: hell (Standard) und dunkel (prefers-color-scheme).
+       data-theme="light|dark" am <html> erzwingt ein Schema
+       (wird nur vom Demo-Modus gesetzt).
+       ================================================================= */
+    :root {
+        --primary: #0078d4;
         --primary-hover: #005a9e;
-        --bg: #f3f2f1; 
-        --card: #ffffff; 
-        --text: #323130; 
+        --primary-soft: #eff6fc;
+        --primary-border: #cce4f7;
+        --on-primary: #ffffff;
+        --bg: #f3f2f1;
+        --card: #ffffff;
+        --surface: #faf9f8;
+        --surface-2: #edebe9;
+        --surface-3: #e1dfdd;
+        --text: #323130;
         --text-secondary: #605e5c;
         --border: #edebe9;
-        --danger: #d83b01;
+        --border-strong: #c8c6c4;
+        --danger: #c4320a;
+        --danger-hover: #a4262c;
         --success: #107c10;
+        --ok: #107c10;
+        --ok-soft: #e6f4e4;
+        --warn: #b45309;
+        --warn-soft: #fff4ce;
+        --alert: #c4320a;
+        --alert-soft: #fde7e0;
+        --on-status: #ffffff;
+        --grid: #f0efee;
+        --shadow: 0 8px 24px rgba(0, 0, 0, 0.10);
+        --bar-bg: rgba(255, 255, 255, 0.94);
+        --log-bg: #201f1e;
+        --log-text: #e1dfdd;
+        --toast-bg: #323130;
+        --toast-text: #ffffff;
     }
 
-    /* Grundlegendes Layout & Reset */
-    * {
-        box-sizing: border-box; /* Verhindert, dass Felder über den Rand ragen */
+    :root[data-theme="dark"] {
+        --primary: #5fb0f0;
+        --primary-hover: #86c4f5;
+        --primary-soft: #1d2f40;
+        --primary-border: #2f4d68;
+        --on-primary: #0b1a26;
+        --bg: #141312;
+        --card: #201f1e;
+        --surface: #292827;
+        --surface-2: #343231;
+        --surface-3: #454341;
+        --text: #f3f2f1;
+        --text-secondary: #bab7b4;
+        --border: #3b3938;
+        --border-strong: #5c5a58;
+        --danger: #e0603a;
+        --danger-hover: #ea7a58;
+        --success: #5cb85c;
+        --ok: #5cb85c;
+        --ok-soft: #1e3320;
+        --warn: #e0a030;
+        --warn-soft: #3a2f16;
+        --alert: #f2704a;
+        --alert-soft: #40231a;
+        --on-status: #141312;
+        --grid: #2f2d2c;
+        --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+        --bar-bg: rgba(32, 31, 30, 0.94);
+        --log-bg: #111010;
+        --log-text: #d4d4d4;
+        --toast-bg: #f3f2f1;
+        --toast-text: #201f1e;
     }
 
-    body { 
-        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-        background: var(--bg); 
-        color: var(--text); 
-        display: flex; 
-        justify-content: center; 
-        padding: 20px; 
-        margin: 0; 
+    @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+            --primary: #5fb0f0;
+            --primary-hover: #86c4f5;
+            --primary-soft: #1d2f40;
+            --primary-border: #2f4d68;
+            --on-primary: #0b1a26;
+            --bg: #141312;
+            --card: #201f1e;
+            --surface: #292827;
+            --surface-2: #343231;
+            --surface-3: #454341;
+            --text: #f3f2f1;
+            --text-secondary: #bab7b4;
+            --border: #3b3938;
+            --border-strong: #5c5a58;
+            --danger: #e0603a;
+            --danger-hover: #ea7a58;
+            --success: #5cb85c;
+            --ok: #5cb85c;
+            --ok-soft: #1e3320;
+            --warn: #e0a030;
+            --warn-soft: #3a2f16;
+            --alert: #f2704a;
+            --alert-soft: #40231a;
+            --on-status: #141312;
+            --grid: #2f2d2c;
+            --shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+            --bar-bg: rgba(32, 31, 30, 0.94);
+            --log-bg: #111010;
+            --log-text: #d4d4d4;
+            --toast-bg: #f3f2f1;
+            --toast-text: #201f1e;
+        }
     }
 
-    .card { 
-        background: var(--card); 
-        padding: 25px; 
-        border-radius: 12px; 
-        box-shadow: 0 8px 24px rgba(0,0,0,0.12); 
-        width: 100%; 
-        max-width: 550px; 
-        min-height: 400px; 
-    }
+    /* =================================================================
+       GRUNDLAGEN
+       Abstände: 4 · 8 · 12 · 16 · 24 px · Radien: 8 (klein), 10 (Felder/Buttons), 12–16 (Flächen)
+       ================================================================= */
+    * { box-sizing: border-box; }
 
-    .hidden { display: none; }
-    h2, h3 { margin-top: 0; color: var(--primary); }
-    h3 { margin-top: 25px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+    html { -webkit-text-size-adjust: 100%; }
 
-    /* Eingabefelder (Text, Zahlen, Dropdowns) */
-    select {
-        width: 100%;
-        padding: 14px 15px;
-        border: 1px solid #d1d1d1;
-        border-radius: 8px;
+    body {
+        font-family: 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
         font-size: 16px;
-        margin-bottom: 20px;
-        background-color: #fff;
-        display: block;
-        transition: border-color 0.2s;
-        appearance: auto;
+        line-height: 1.45;
+        background: var(--bg);
+        color: var(--text);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 24px 16px;
+        margin: 0;
+        min-height: 100vh;
+        -webkit-tap-highlight-color: transparent;
     }
+
+    .card {
+        background: var(--card);
+        padding: 24px;
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+        width: 100%;
+        max-width: 560px;
+    }
+
+    .hidden { display: none !important; }
+
+    h2, h3, h4 { margin: 0; line-height: 1.25; }
+    h2 { font-size: 1.4rem; font-weight: 700; color: var(--text); }
+    h3 { font-size: 1.15rem; font-weight: 700; color: var(--text); margin-bottom: 16px; }
+    h3.section { font-size: 1rem; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); margin-bottom: 12px; }
+    p { margin: 0 0 16px 0; }
+    .lead { color: var(--text-secondary); font-size: 0.95rem; }
+
+    .txt-muted { color: var(--text-secondary); }
+    .txt-ok { color: var(--ok); font-weight: 600; }
+    .txt-warn { color: var(--warn); font-weight: 600; }
+    .txt-err { color: var(--alert); font-weight: 600; }
+
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+    /* --- Buttons: primär (Standard), .secondary, .danger --- */
+    button {
+        font: inherit;
+        font-size: 1rem;
+        font-weight: 600;
+        background: var(--primary);
+        color: var(--on-primary);
+        border: 1.5px solid transparent;
+        min-height: 48px;
+        padding: 10px 18px;
+        border-radius: 10px;
+        cursor: pointer;
+        width: 100%;
+        margin: 8px 0;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: var(--surface-2); color: var(--text); }
+    button.secondary:hover { background: var(--surface-3); }
+    button.danger { background: var(--danger); }
+    button.danger:hover { background: var(--danger-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:disabled:hover { background: var(--primary); }
+    button.secondary:disabled:hover { background: var(--surface-2); }
+    button.danger:disabled:hover { background: var(--danger); }
+    button.btn-inline { width: auto; margin: 0; flex-shrink: 0; }
+
+    .button-group { margin-top: 24px; }
+    .button-group button:last-child { margin-bottom: 0; }
+
+    /* --- Eingabefelder --- */
+    input[type="text"],
+    input[type="number"],
+    select {
+        font: inherit;
+        font-size: 16px;
+        width: 100%;
+        min-height: 48px;
+        padding: 10px 14px;
+        border: 1.5px solid var(--border-strong);
+        border-radius: 10px;
+        margin-bottom: 16px;
+        background-color: var(--card);
+        color: var(--text);
+        display: block;
+        transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input::placeholder { color: var(--text-secondary); opacity: 0.75; }
+    input[type="text"]:focus,
+    input[type="number"]:focus,
     select:focus {
         border-color: var(--primary);
         outline: none;
-        box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
+        box-shadow: 0 0 0 3px var(--primary-border);
     }
-    .hint-box {
-        background: #fff8e1;
-        border: 1px solid #ffe082;
-        border-radius: 8px;
-        padding: 12px 15px;
-        margin-bottom: 15px;
-        font-size: 0.85em;
-        color: #5d4037;
-    }
-
-    input[type="text"],
-    input[type="number"] {
-        width: 100%; /* Füllt die komplette Breite der Card aus */
-        padding: 14px 15px; 
-        border: 1px solid #d1d1d1;
-        border-radius: 8px;
-        font-size: 16px;
-        margin-bottom: 20px;
-        background-color: #fff;
-        display: block;
-        transition: border-color 0.2s;
-    }
-
-    input:focus {
-        border-color: var(--primary);
-        outline: none;
-        box-shadow: 0 0 0 2px rgba(0, 120, 212, 0.2);
-    }
+    input:disabled, select:disabled { background-color: var(--surface); color: var(--text-secondary); cursor: not-allowed; }
 
     .input-group label {
         display: block;
-        font-size: 0.9em;
+        font-size: 0.86rem;
         font-weight: 600;
         color: var(--text-secondary);
-        margin-bottom: 8px;
-        margin-left: 2px;
+        margin: 0 0 6px 2px;
+    }
+    .input-row { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+    .input-row input { flex: 1; margin-bottom: 0; }
+
+    /* Feld-Validierung */
+    input.input-error,
+    select.input-error {
+        border-color: var(--alert);
+        box-shadow: 0 0 0 3px var(--alert-soft);
+        margin-bottom: 4px;
+    }
+    .field-error, .form-error {
+        color: var(--alert);
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin: 0 0 12px 2px;
     }
 
-    /* Buttons */
-    button { 
-        background: var(--primary); 
-        color: white; 
-        border: none; 
-        padding: 14px 20px; 
-        border-radius: 8px; 
-        cursor: pointer; 
-        width: 100%; 
-        margin: 10px 0; 
-        font-size: 16px; 
-        font-weight: 600; 
-        transition: all 0.2s ease; 
+    /* --- Hinweise, Banner, Status-Boxen --- */
+    .hint-box,
+    .alert-banner,
+    .status-box {
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 16px;
+        font-size: 0.88rem;
+        line-height: 1.45;
+        border: 1px solid var(--border-strong);
+        background: var(--surface);
+        color: var(--text);
+    }
+    .hint-box { background: var(--warn-soft); border-color: var(--warn); }
+    .alert-info { background: var(--primary-soft); border-color: var(--primary-border); }
+    .alert-success { background: var(--ok-soft); border-color: var(--ok); }
+    .alert-warning { background: var(--warn-soft); border-color: var(--warn); font-weight: 600; }
+    .alert-error { background: var(--alert-soft); border-color: var(--alert); }
+    .hint-box button,
+    .status-box button,
+    .alert-banner button {
+        width: auto;
+        min-height: 44px;
+        margin: 10px 0 0 0;
+        padding: 8px 16px;
+        font-size: 0.9rem;
+        display: block;
     }
 
-    button:hover { background: var(--primary-hover); transform: translateY(-1px); }
-    button:active { transform: translateY(0); }
-    button:disabled { opacity: 0.55; cursor: not-allowed; transform: none; }
-    button:disabled:hover { background: var(--primary); transform: none; }
-    button.secondary { background: #edebe9; color: var(--text); }
-    button.secondary:hover { background: #e1dfdd; }
-    button.secondary:disabled:hover { background: #edebe9; }
-    button.danger { background: var(--danger); }
-    button.danger:hover { background: #a4262c; }
-    button.danger:disabled:hover { background: var(--danger); }
+    /* --- Verbinden --- */
+    #view-connect { text-align: center; padding: 16px 0 8px 0; }
+    #view-connect .status-box { text-align: left; }
+    .hero-ico {
+        width: 72px;
+        height: 72px;
+        margin: 0 auto 16px auto;
+        border-radius: 50%;
+        background: var(--primary-soft);
+        color: var(--primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .hero-ico svg { width: 34px; height: 34px; }
+    #view-connect h2 { margin-bottom: 8px; }
+    #view-connect .lead { margin-bottom: 24px; }
+    #btn-connect { margin-bottom: 0; }
 
-    /* Header & Geräteinfo */
+    /* --- Hauptmenü: Kopf, Menüliste, Geräteinfo --- */
     .node-header {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        margin-bottom: 10px;
+        margin-bottom: 8px;
     }
-    .node-header h2 {
-        margin: 0;
-        word-break: break-word;
-    }
-    .node-id-badge {
-        background: #eff6fc;
+    .node-header h2 { word-break: break-word; }
+    .node-id-badge, .badge {
+        background: var(--primary-soft);
         color: var(--primary);
-        border: 1px solid #cce4f7;
-        border-radius: 14px;
+        border: 1px solid var(--primary-border);
+        border-radius: 999px;
         padding: 4px 10px;
-        font-size: 0.82em;
+        font-size: 0.78rem;
         font-weight: 700;
         white-space: nowrap;
         flex-shrink: 0;
     }
-    .node-id-badge.warn {
-        background: #fff3cd;
-        color: #8a6d3b;
-        border-color: #ffc107;
+    .node-id-badge.warn { background: var(--warn-soft); color: var(--warn); border-color: var(--warn); }
+
+    .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        margin-bottom: 16px;
+        background: var(--surface-2);
+        color: var(--text-secondary);
     }
+    .status-badge::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .status-badge.active { background: var(--ok-soft); color: var(--ok); }
+    .status-badge.inactive { background: var(--surface-2); color: var(--text-secondary); }
+
+    .menu-list {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border-strong);
+        border-radius: 12px;
+        overflow: hidden;
+        margin-bottom: 16px;
+    }
+    .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 64px;
+        margin: 0;
+        padding: 10px 12px;
+        border: none;
+        border-radius: 0;
+        background: var(--card);
+        color: var(--text);
+        text-align: left;
+        font-weight: 400;
+    }
+    .menu-item + .menu-item { border-top: 1px solid var(--border); }
+    .menu-item:hover { background: var(--surface); }
+    .menu-item:focus-visible { outline-offset: -2px; }
+    .menu-ico {
+        width: 40px;
+        height: 40px;
+        flex-shrink: 0;
+        border-radius: 10px;
+        background: var(--primary-soft);
+        color: var(--primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .menu-ico svg { width: 22px; height: 22px; }
+    .menu-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .menu-text b { font-size: 1rem; font-weight: 600; }
+    .menu-text small { font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu-chev { width: 18px; height: 18px; flex-shrink: 0; color: var(--text-secondary); }
+
     .device-info {
-        background: #f8f9fa;
+        background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 8px;
+        border-radius: 10px;
         padding: 10px 14px;
         margin-top: 16px;
-        font-size: 0.84em;
+        font-size: 0.84rem;
         color: var(--text-secondary);
         display: flex;
         flex-direction: column;
@@ -198,135 +416,632 @@
         gap: 10px;
         flex-wrap: wrap;
     }
-    .device-info-val {
-        color: var(--text);
-        font-weight: 500;
-    }
-    .device-info-err {
-        color: var(--danger);
-        font-weight: 700;
-    }
+    .device-info-val { color: var(--text); font-weight: 600; }
+    .device-info-err { color: var(--alert); font-weight: 700; }
 
-    /* Banner & Status-Boxen */
-    .alert-banner,
-    .status-box {
-        border-radius: 8px;
-        padding: 12px 14px;
-        margin-bottom: 15px;
-        font-size: 0.88em;
-        line-height: 1.4;
-        border: 1px solid var(--border);
-        background: #f3f2f1;
-        color: var(--text);
-    }
-    .alert-info {
-        background: #eff6fc;
-        border-color: #b3d6f2;
-        color: #004578;
-    }
-    .alert-warning {
-        background: #fff3cd;
-        border-color: #ffc107;
-        color: #664d03;
-        font-weight: 600;
-    }
-    .alert-error {
-        background: #fed9cc;
-        border-color: var(--danger);
-        color: #8a2400;
-    }
-    .status-box button,
-    .alert-banner button {
-        margin: 10px 0 0 0;
-        padding: 10px 16px;
-        font-size: 14px;
-    }
-
-    /* Feld-Validierung */
-    input.input-error,
-    select.input-error {
-        border-color: var(--danger);
-        box-shadow: 0 0 0 2px rgba(216, 59, 1, 0.15);
-        margin-bottom: 4px;
-    }
-    .field-error {
-        color: var(--danger);
-        font-size: 0.82em;
-        font-weight: 500;
-        margin: 0 0 14px 2px;
-    }
-
-    /* Status Badges */
-    .status-badge { 
-        padding: 8px 14px; 
-        border-radius: 20px; 
-        font-size: 0.85em; 
-        font-weight: bold; 
-        display: inline-block; 
-        margin-bottom: 20px; 
-    }
-    .active { background: #dff6dd; color: var(--success); }
-    .inactive { background: #fde7e9; color: var(--danger); }
-
-    /* Sensorauswahl (Karten-Stil) */
-    .sensor-selection { margin: 20px 0; }
-
+    /* --- Auswahlzeilen (Checkbox) --- */
+    .sensor-selection { margin: 0 0 16px 0; }
     .sensor-row {
         display: flex;
         align-items: center;
-        padding: 14px 15px;
-        background: #f8f9fa;
-        border-radius: 8px;
-        margin-bottom: 10px;
-        border: 1px solid var(--border);
+        gap: 12px;
+        min-height: 52px;
+        padding: 10px 14px;
+        background: var(--surface);
+        border-radius: 10px;
+        margin-bottom: 8px;
+        border: 1px solid var(--border-strong);
         cursor: pointer;
-        transition: background 0.2s;
+        transition: background 0.15s;
     }
-
-    .sensor-row:hover { background: #f0f0f0; }
-
+    .sensor-row:hover { background: var(--surface-2); }
     .sensor-row input[type="checkbox"] {
-        margin-right: 15px;
-        transform: scale(1.3);
+        width: 22px;
+        height: 22px;
+        margin: 0;
+        flex-shrink: 0;
+        accent-color: var(--primary);
         cursor: pointer;
     }
+    .sensor-row span { font-weight: 600; color: var(--text); }
 
-    .sensor-row span { font-weight: 500; color: var(--text); }
-
-    /* Charts & Tabellen */
-    .chart-card { 
-        background: #fff; 
-        border: 1px solid var(--border); 
-        border-radius: 8px; 
-        padding: 10px; 
-        margin-bottom: 15px; 
+    /* --- Sensor-Konfiguration: Testergebnis, DS18B20-Fühler --- */
+    .result-box {
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 8px;
+        min-height: 48px;
+        font-size: 0.92rem;
     }
-    .chart-card small { 
-        font-weight: bold; 
-        color: var(--text-secondary); 
-        display: block; 
-        margin-bottom: 5px; 
-        text-transform: uppercase; 
-        letter-spacing: 0.5px; 
+    .ds-probe-row {
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+        padding: 12px 14px;
+        margin-bottom: 8px;
+    }
+    .cal-status { margin-bottom: 8px; font-weight: 600; font-size: 0.9rem; }
+
+    /* --- Firmware-Update, Error-Log --- */
+    #dfu-status { color: var(--text-secondary); font-size: 0.9rem; text-align: center; min-height: 1.4em; margin-bottom: 8px; }
+    #log-content {
+        background: var(--log-bg);
+        color: var(--log-text);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px;
+        font-family: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+        font-size: 0.8rem;
+        line-height: 1.5;
+        max-height: 400px;
+        overflow-y: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
     }
 
-    table { width: 100%; border-collapse: collapse; font-size: 0.9em; }
-    th { background: #faf9f8; text-align: left; padding: 10px; border-bottom: 2px solid var(--border); }
-    td { padding: 10px; border-bottom: 1px solid #f3f2f1; }
-    .scroll-table { max-height: 250px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
-</style>
+    /* --- Toast --- */
+    #app-toast {
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--toast-bg);
+        color: var(--toast-text);
+        padding: 12px 18px;
+        border-radius: 10px;
+        font-size: 0.88rem;
+        font-weight: 500;
+        line-height: 1.35;
+        z-index: 9999;
+        opacity: 0;
+        transition: opacity 0.25s;
+        pointer-events: none;
+        text-align: center;
+        width: max-content;
+        max-width: calc(100vw - 32px);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    }
+    /* Über der festen Aktionsleiste der Live-Ansicht anzeigen */
+    body.live-active #app-toast { bottom: 96px; }
+
+    /* =================================================================
+       LIVE-MESSUNG (Einrichtung, Kacheln, Verlauf, Tabelle, Blätter)
+       ================================================================= */
+
+    /* Bausteine der Live-Ansicht setzen den Basis-Button bewusst zurück */
+    .chip, .preset, .tile, .icon-btn, .bat-chip, .seg button,
+    .act, .sheet-item, .switch, .text-btn {
+        margin: 0;
+        width: auto;
+        min-height: 0;
+    }
+
+    .view-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 16px;
+    }
+    .view-head h3 { margin: 0; }
+    .label {
+        font-size: 0.86rem;
+        font-weight: 700;
+        color: var(--text-secondary);
+        margin: 0 0 8px 0;
+    }
+
+    /* --- Einrichtung --- */
+    .chip-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        margin-bottom: 20px;
+    }
+    .chip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 56px;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1.5px solid var(--border-strong);
+        background: var(--card);
+        color: var(--text);
+        text-align: left;
+    }
+    .chip:hover { background: var(--surface); }
+    .chip[aria-pressed="true"] { background: var(--primary-soft); border-color: var(--primary); }
+    .chip-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .chip-title { font-size: 0.95rem; font-weight: 700; }
+    .chip-sub {
+        font-size: 0.72rem;
+        font-weight: 400;
+        color: var(--text-secondary);
+        line-height: 1.25;
+    }
+    .chip-check {
+        width: 22px;
+        height: 22px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        border: 1.5px solid var(--border-strong);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.78rem;
+        color: transparent;
+    }
+    .chip[aria-pressed="true"] .chip-check { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+
+    .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 6px;
+    }
+    .preset {
+        min-height: 44px;
+        padding: 6px 2px;
+        font-size: 0.86rem;
+        border-radius: 8px;
+        background: var(--card);
+        color: var(--text);
+        border: 1.5px solid var(--border-strong);
+        font-variant-numeric: tabular-nums;
+    }
+    .preset:hover { background: var(--surface); }
+    .preset[aria-pressed="true"],
+    .preset[aria-pressed="true"]:hover { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+    .preset-hint { font-size: 0.8rem; color: var(--text-secondary); margin: 8px 0 8px 0; min-height: 1.2em; }
+    #setup-sensor-error { margin: -12px 0 12px 2px; }
+    .setup-links { margin: 0 0 12px -10px; }
+    #btn-start-live { margin-top: 0; min-height: 52px; }
+
+    /* --- Statuszeile --- */
+    .status-row { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .live-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 999px;
+        font-size: 0.8rem;
+        font-weight: 700;
+        white-space: nowrap;
+        background: var(--surface-2);
+        color: var(--text);
+    }
+    .live-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-secondary); }
+    .live-pill.running .dot { background: var(--ok); animation: livePulse 1.4s infinite ease-in-out; }
+    .live-pill.paused .dot { background: var(--warn); }
+    @keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+    .elapsed { font-size: 0.86rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+    .status-spacer { flex: 1; }
+
+    .bat-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 44px;
+        padding: 4px 10px;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+        font-size: 0.82rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+    .bat-chip:hover { background: var(--surface); }
+    .bat-chip[data-state="alert"] { background: var(--alert-soft); border-color: var(--alert); }
+    .bat-chip[aria-expanded="true"] { border-color: var(--primary); }
+    .bat-ico {
+        position: relative;
+        width: 20px;
+        height: 11px;
+        border: 1.5px solid var(--text-secondary);
+        border-radius: 3px;
+    }
+    .bat-ico::after {
+        content: '';
+        position: absolute;
+        right: -4px;
+        top: 2px;
+        width: 2px;
+        height: 4px;
+        background: var(--text-secondary);
+        border-radius: 0 1px 1px 0;
+    }
+    .bat-ico i { position: absolute; left: 1px; top: 1px; bottom: 1px; width: 60%; background: var(--text-secondary); border-radius: 1px; }
+    .bat-chip[data-state="ok"] .bat-ico i { background: var(--ok); }
+    .bat-chip[data-state="warn"] .bat-ico i { background: var(--warn); }
+    .bat-chip[data-state="alert"] .bat-ico i { background: var(--alert); }
+
+    .icon-btn {
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        flex-shrink: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--text);
+        border: 1px solid var(--border-strong);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .icon-btn:hover { background: var(--surface); }
+    .icon-btn svg { width: 20px; height: 20px; }
+
+    .notice {
+        border-radius: 10px;
+        padding: 10px 12px;
+        font-size: 0.84rem;
+        line-height: 1.4;
+        margin-bottom: 12px;
+        background: var(--warn-soft);
+        color: var(--text);
+        border: 1px solid var(--warn);
+    }
+    .notice.done { background: var(--primary-soft); border-color: var(--primary-border); }
+    .notice strong { display: block; margin-bottom: 2px; }
+
+    /* --- Kacheln --- */
+    .tile-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+    .tile {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+        padding: 12px;
+        text-align: left;
+        font-weight: 400;
+        background: var(--card);
+        color: var(--text);
+        border: 1.5px solid var(--border-strong);
+        border-radius: 12px;
+        transition: border-color 0.15s, background 0.2s, box-shadow 0.15s;
+    }
+    .tile:hover { background: var(--card); border-color: var(--text-secondary); }
+    .tile.hero, .tile.wide { grid-column: 1 / -1; }
+    .tile.hero { padding: 14px 16px; gap: 8px; }
+    .tile[data-state="warn"] { background: var(--warn-soft); border-color: var(--warn); }
+    .tile[data-state="alert"] { background: var(--alert-soft); border-color: var(--alert); }
+    .tile[aria-expanded="true"] { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-border); }
+
+    .tile-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+    .tile-name { font-size: 0.92rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tile.hero .tile-name { font-size: 1rem; }
+    .tile-tech { font-size: 0.72rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .tile-valrow { display: flex; align-items: baseline; gap: 5px; }
+    .tile-val {
+        font-size: 1.9rem;
+        font-weight: 700;
+        line-height: 1.05;
+        letter-spacing: -0.5px;
+        font-variant-numeric: tabular-nums;
+    }
+    .tile-grid.few .tile:not(.hero) .tile-val { font-size: 2.3rem; }
+    .tile.hero .tile-val { font-size: 3.6rem; letter-spacing: -1.5px; line-height: 1; }
+    .tile-unit { font-size: 0.86rem; font-weight: 600; color: var(--text-secondary); }
+    .tile.hero .tile-unit { font-size: 1.05rem; }
+
+    .tile-states { display: flex; flex-wrap: wrap; gap: 6px; min-height: 24px; }
+    .state {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text);
+        white-space: nowrap;
+    }
+    .state-ico {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.66rem;
+        font-weight: 800;
+        font-style: normal;
+        color: var(--on-status);
+        background: var(--text-secondary);
+    }
+    [data-state="ok"] > .tile-states .state-ico { background: var(--ok); }
+    [data-state="warn"] > .tile-states .state-ico { background: var(--warn); }
+    [data-state="alert"] > .tile-states .state-ico { background: var(--alert); }
+    .state.note {
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        font-weight: 600;
+    }
+
+    .meter { position: relative; height: 10px; border-radius: 5px; background: var(--surface-2); margin-top: 2px; }
+    .meter-fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        border-radius: 5px;
+        background: var(--ok);
+        transition: width 0.18s linear;
+    }
+    [data-state="warn"] .meter-fill { background: var(--warn); }
+    [data-state="alert"] .meter-fill { background: var(--alert); }
+    [data-state="none"] .meter-fill { background: var(--primary); }
+    .meter-thr { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: 1px; }
+
+    .tile-foot {
+        display: flex;
+        justify-content: space-between;
+        gap: 6px;
+        font-size: 0.74rem;
+        color: var(--text-secondary);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+    .tile-foot span { overflow: hidden; text-overflow: ellipsis; }
+    .chev { transition: transform 0.2s; flex-shrink: 0; }
+    .tile[aria-expanded="true"] .chev { transform: rotate(180deg); color: var(--primary); }
+
+    .spark { width: 100%; height: 32px; display: block; }
+    .spark path.line { fill: none; stroke: var(--primary); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .spark path.area { fill: var(--primary); fill-opacity: 0.12; stroke: none; }
+    .tile.hero[aria-expanded="true"] .spark { display: none; }
+
+    .tap-hint { font-size: 0.78rem; color: var(--text-secondary); margin: 10px 2px 0 2px; }
+
+    /* --- Verlauf (aufgeklappt, direkt unter der Kachel) --- */
+    .detail {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        transition: grid-template-rows 0.26s ease, opacity 0.2s ease;
+        scroll-margin: 12px 0 96px 0;
+    }
+    .detail.open { grid-template-rows: 1fr; opacity: 1; }
+    .detail-clip { min-height: 0; overflow: hidden; }
+    .detail-body {
+        border: 1.5px solid var(--primary);
+        border-radius: 12px;
+        padding: 12px;
+        background: var(--card);
+    }
+    .detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .detail-title { font-size: 0.98rem; font-weight: 700; }
+    .detail-sub { font-size: 0.76rem; color: var(--text-secondary); }
+    .detail-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+
+    .seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 3px; gap: 2px; }
+    .seg button {
+        min-height: 38px;
+        padding: 4px 12px;
+        font-size: 0.82rem;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+    .seg button:hover { background: transparent; color: var(--text); }
+    .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
+    .text-btn {
+        min-height: 44px;
+        padding: 4px 10px;
+        background: transparent;
+        color: var(--primary);
+        font-size: 0.86rem;
+        white-space: nowrap;
+    }
+    .text-btn:hover { background: var(--primary-soft); }
+
+    .chart-wrap { position: relative; height: 210px; width: 100%; touch-action: pan-y; }
+
+    .stat-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 6px;
+        margin: 10px 0;
+    }
+    .stat { background: var(--surface); border-radius: 8px; padding: 6px 4px; text-align: center; min-width: 0; }
+    .stat span { display: block; font-size: 0.68rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat strong { font-size: 0.9rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .stat small { display: block; font-size: 0.66rem; color: var(--text-secondary); font-variant-numeric: tabular-nums; min-height: 1.1em; }
+
+    /* Warngrenze des geöffneten Messwerts */
+    .thr-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border);
+        font-size: 0.84rem;
+        color: var(--text-secondary);
+    }
+    .thr-row label { white-space: nowrap; }
+    .thr-row .thr-note { flex: 1; min-width: 0; text-align: right; font-size: 0.74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .thr-row input.warn-input,
+    .warn-row input.warn-input {
+        width: 76px;
+        min-height: 44px;
+        margin: 0;
+        padding: 6px 8px;
+        font-size: 0.95rem;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        flex-shrink: 0;
+    }
+
+    /* --- Tabelle --- */
+    .scroll-table {
+        max-height: 420px;
+        overflow: auto;
+        border: 1px solid var(--border-strong);
+        border-radius: 10px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+    th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--surface);
+        text-align: right;
+        padding: 9px 10px;
+        border-bottom: 2px solid var(--border);
+        font-weight: 700;
+        color: var(--text-secondary);
+        white-space: nowrap;
+    }
+    th small { font-weight: 400; }
+    td { padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; text-align: right; }
+    th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); }
+    th:first-child { background: var(--surface); z-index: 2; }
+    td.over { color: var(--alert); font-weight: 700; }
+    .table-meta { font-size: 0.76rem; color: var(--text-secondary); margin-top: 6px; }
+
+    /* --- Aktionsleiste (unten, immer erreichbar) --- */
+    .action-bar {
+        position: sticky;
+        bottom: 8px;
+        z-index: 5;
+        display: flex;
+        gap: 8px;
+        margin: 16px -8px -8px -8px;
+        padding: 8px;
+        border-radius: 14px;
+        background: var(--bar-bg);
+        backdrop-filter: blur(6px);
+        box-shadow: 0 0 0 1px var(--border), 0 4px 14px rgba(0, 0, 0, 0.14);
+    }
+    .act { flex: 1; min-height: 50px; padding: 8px 10px; font-size: 0.98rem; border-radius: 10px; white-space: nowrap; }
+    .act.compact { flex: 0 0 auto; padding: 8px 14px; }
+    .act.resume, .act.resume:hover { background: var(--warn-soft); color: var(--text); border-color: var(--warn); }
+
+    /* --- Blätter von unten: „Mehr" und „Warngrenzen" --- */
+    dialog.sheet {
+        width: 100%;
+        max-width: 560px;
+        max-height: 86vh;
+        margin: auto auto 0 auto;
+        padding: 8px 16px calc(16px + env(safe-area-inset-bottom)) 16px;
+        border: none;
+        border-radius: 16px 16px 0 0;
+        background: var(--card);
+        color: var(--text);
+        box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.3);
+        overflow-y: auto;
+    }
+    dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.45); }
+    dialog.sheet[open] { animation: sheetIn 0.22s ease; }
+    @keyframes sheetIn { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+    .sheet-grip { width: 40px; height: 4px; border-radius: 2px; background: var(--border-strong); margin: 0 auto 12px auto; }
+    .sheet-title { font-size: 1.05rem; font-weight: 700; margin: 0 0 4px 0; }
+    .sheet-intro { font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 8px 0; line-height: 1.4; }
+    .sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; min-height: 56px; }
+    .sheet-row + .sheet-row, .sheet-list { border-top: 1px solid var(--border); }
+    .sheet-row b { font-size: 0.95rem; font-weight: 600; }
+    .sheet-row small { display: block; font-size: 0.78rem; color: var(--text-secondary); }
+    .switch {
+        position: relative;
+        width: 52px;
+        height: 44px;
+        padding: 0;
+        flex-shrink: 0;
+        background: transparent;
+    }
+    .switch:hover { background: transparent; }
+    .switch::before {
+        content: '';
+        position: absolute;
+        inset: 6px 0;
+        border-radius: 16px;
+        background: var(--border-strong);
+        transition: background 0.15s;
+    }
+    .switch::after {
+        content: '';
+        position: absolute;
+        top: 10px;
+        left: 4px;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        background: var(--card);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+        transition: transform 0.15s;
+    }
+    .switch[aria-checked="true"]::before { background: var(--primary); }
+    .switch[aria-checked="true"]::after { transform: translateX(20px); }
+    .sheet-list { display: flex; flex-direction: column; padding-top: 6px; }
+    .sheet-item {
+        min-height: 50px;
+        padding: 8px 4px;
+        text-align: left;
+        background: transparent;
+        color: var(--text);
+        font-size: 0.95rem;
+        font-weight: 500;
+        border-radius: 8px;
+    }
+    .sheet-item:hover { background: var(--surface); }
+    .sheet-actions { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .sheet-actions .act { font-size: 0.92rem; }
+
+    .warn-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 60px;
+        padding: 6px 0;
+    }
+    .warn-row + .warn-row { border-top: 1px solid var(--border); }
+    .warn-name { flex: 1; min-width: 0; }
+    .warn-name b { display: block; font-size: 0.95rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .warn-name small { display: block; font-size: 0.74rem; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .warn-unit { width: 30px; flex-shrink: 0; font-size: 0.82rem; color: var(--text-secondary); }
+
+    /* =================================================================
+       SCHMALE BILDSCHIRME, BEWEGUNG
+       ================================================================= */
+    @media (max-width: 480px) {
+        body { padding: 8px; }
+        .card { padding: 16px; border-radius: 14px; }
+        .preset-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .tile.hero .tile-val { font-size: 3.3rem; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+    </style>
 </head>
 <body>
 
 <div class="card">
-    <div id="conn-banner" class="alert-banner hidden">
+    <div id="conn-banner" class="alert-banner hidden" role="status">
         <div id="conn-banner-text"></div>
         <button id="conn-banner-btn" class="hidden" onclick="manualReconnect()">Neu verbinden</button>
     </div>
 
     <div id="view-connect">
+        <div class="hero-ico" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10-5 5V2l5 5L7 17"/></svg>
+        </div>
         <h2>SensorNode</h2>
-        <p>Bitte verbinde dich mit deinem Sensor über Bluetooth.</p>
+        <p class="lead">Bitte verbinde dich mit deinem Sensor über Bluetooth.</p>
         <div id="connect-status" class="status-box hidden"></div>
         <button id="btn-connect" onclick="connectBLE()">Mit Gerät verbinden</button>
     </div>
@@ -342,206 +1057,350 @@
             Einstellungen wurden nach dem Update zurückgesetzt – bitte prüfen und speichern.
         </div>
 
-        <button onclick="openSensorConfig()">Sensor konfigurieren</button>
-        <button onclick="renderLiveConfig()">Live Messung starten</button>
-        <button onclick="openLongtermConfig()">Langzeit Konfiguration</button>
-        <button id="btn-open-log" class="secondary" onclick="openLog()">Error-Log</button>
-        <button class="secondary" onclick="openDfu()">Firmware Update</button>
+        <nav class="menu-list" aria-label="Hauptmenü">
+            <button type="button" class="menu-item" onclick="openSensorConfig()">
+                <span class="menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg></span>
+                <span class="menu-text"><b>Sensor konfigurieren</b><small>Sensortyp wählen und testen</small></span>
+                <svg class="menu-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="menu-item" onclick="renderLiveConfig()">
+                <span class="menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span>
+                <span class="menu-text"><b>Live-Messung</b><small>Werte jetzt ansehen und aufzeichnen</small></span>
+                <svg class="menu-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="menu-item" onclick="openLongtermConfig()">
+                <span class="menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
+                <span class="menu-text"><b>Langzeit-Konfiguration</b><small>Name, Intervalle und Schwellwerte</small></span>
+                <svg class="menu-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="menu-item" id="btn-open-log" onclick="openLog()">
+                <span class="menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9.5 17h-19L12 3z"/><path d="M12 10v4M12 17.2v.3"/></svg></span>
+                <span class="menu-text"><b id="btn-open-log-label">Error-Log</b><small>Gespeicherte Fehler des Geräts</small></span>
+                <svg class="menu-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+            <button type="button" class="menu-item" onclick="openDfu()">
+                <span class="menu-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4 15v3a2 2 0 002 2h12a2 2 0 002-2v-3"/></svg></span>
+                <span class="menu-text"><b>Firmware-Update</b><small>Bootloader für neue Firmware starten</small></span>
+                <svg class="menu-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+            </button>
+        </nav>
+
         <button class="secondary" onclick="disconnectBLE()">Verbindung trennen</button>
 
         <div id="device-info" class="device-info hidden"></div>
     </div>
 
     <div id="view-live-setup" class="hidden">
-        <h3>Live Messung konfigurieren</h3>
-        <div id="live-no-sensor" class="hint-box hidden" style="background:#fff3cd; border-color:#ffc107; margin-bottom:15px;">
+        <div class="view-head">
+            <h3>Live-Messung</h3>
+            <span class="badge hidden" id="setup-device-badge"></span>
+        </div>
+
+        <div id="live-no-sensor" class="hint-box hidden">
             Kein Sensor konfiguriert. Bitte erst unter <strong>Sensor konfigurieren</strong> einen Sensor ausw&auml;hlen und speichern.
         </div>
-        <p>W&auml;hle die Sensoren aus:</p>
-        <div id="live-sensor-options" class="sensor-selection"></div>
 
-        <div class="input-group">
-            <label for="live-interval">Messintervall (Sekunden):</label>
-            <input type="number" id="live-interval" value="1.0" min="0.2" max="10" step="0.1">
+        <div id="live-setup-form">
+            <p class="label" id="lbl-channels">Was soll gemessen werden?</p>
+            <div id="live-sensor-chips" class="chip-grid" role="group" aria-labelledby="lbl-channels"></div>
+            <div id="setup-sensor-error" class="form-error hidden">Bitte mindestens einen Messwert ausw&auml;hlen.</div>
+
+            <p class="label" id="lbl-interval">Neuer Wert alle &hellip;</p>
+            <div class="preset-grid" id="interval-presets" role="group" aria-labelledby="lbl-interval">
+                <button type="button" class="preset" data-ms="200">0,2 s</button>
+                <button type="button" class="preset" data-ms="500">0,5 s</button>
+                <button type="button" class="preset" data-ms="1000">1 s</button>
+                <button type="button" class="preset" data-ms="2000">2 s</button>
+                <button type="button" class="preset" data-ms="5000">5 s</button>
+                <button type="button" class="preset" data-ms="10000">10 s</button>
+            </div>
+            <p class="preset-hint" id="interval-hint"></p>
+
+            <div class="setup-links">
+                <button type="button" class="text-btn" onclick="openWarnSheet()">Warngrenzen einstellen</button>
+            </div>
+
+            <button type="button" id="btn-start-live" onclick="startLive()">Messung starten</button>
         </div>
-        
-        <button onclick="startLive('chart')">Start: Graphen-Ansicht</button>
-        <button onclick="startLive('table')">Start: Tabellen-Ansicht</button>
-        <button class="secondary" onclick="showView('view-main')">Zurück</button>
+        <button type="button" class="secondary" onclick="showView('view-main')">Zurück</button>
     </div>
 
     <div id="view-data" class="hidden">
-        <h3 id="data-title">Echtzeitdaten</h3>
-        
-        <div id="dynamic-charts"></div>
+        <div class="status-row">
+            <span class="live-pill running" id="live-status-pill"><span class="dot"></span><span id="live-status-text">Live</span></span>
+            <span class="elapsed" id="live-elapsed">00:00</span>
+            <span class="status-spacer"></span>
+            <button type="button" class="bat-chip hidden" id="bat-chip" aria-expanded="false" onclick="toggleDetail(liveState.batteryId)">
+                <span class="bat-ico" aria-hidden="true"><i></i></span><span id="bat-text">&ndash;</span>
+            </button>
+            <button type="button" class="icon-btn" id="btn-more" aria-label="Weitere Optionen" onclick="openSheet()">
+                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><circle cx="4" cy="10" r="1.7"/><circle cx="10" cy="10" r="1.7"/><circle cx="16" cy="10" r="1.7"/></svg>
+            </button>
+        </div>
 
-        <div id="container-table" class="hidden">
+        <div id="notice-paused" class="notice hidden" role="status">
+            <strong>Anzeige angehalten</strong>
+            <span id="notice-paused-text">Die Aufzeichnung l&auml;uft im Hintergrund weiter.</span>
+        </div>
+        <div id="notice-done" class="notice done hidden" role="status">
+            <strong id="notice-done-title">Messung beendet</strong>
+            <span id="notice-done-text"></span>
+        </div>
+
+        <!-- Kacheln -->
+        <div id="live-tiles-panel">
+            <div id="tile-grid" class="tile-grid"></div>
+            <p class="tap-hint" id="tap-hint">Kachel antippen, um den Verlauf zu sehen.</p>
+
+            <!-- Verlauf: wird per JS direkt unter die angetippte Kachel gehängt -->
+            <div id="detail" class="detail hidden">
+                <div class="detail-clip">
+                    <div class="detail-body">
+                        <div class="detail-head">
+                            <div>
+                                <div class="detail-title" id="detail-title">&ndash;</div>
+                                <div class="detail-sub" id="detail-sub"></div>
+                            </div>
+                            <button type="button" class="icon-btn" aria-label="Verlauf schlie&szlig;en" onclick="closeDetail()">
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+                            </button>
+                        </div>
+                        <div class="detail-tools">
+                            <div class="seg" id="range-seg" role="group" aria-label="Zeitraum">
+                                <button type="button" data-win="60000" aria-pressed="true">1 min</button>
+                                <button type="button" data-win="300000" aria-pressed="false">5 min</button>
+                                <button type="button" data-win="0" aria-pressed="false">Alles</button>
+                            </div>
+                            <button type="button" class="text-btn" onclick="exportPNG()">Bild speichern</button>
+                        </div>
+                        <div class="chart-wrap" id="chart-wrap"><canvas id="detail-canvas" role="img" aria-label="Verlauf des gew&auml;hlten Messwerts"></canvas></div>
+                        <div class="stat-row">
+                            <div class="stat"><span>Min</span><strong id="st-min">&ndash;</strong><small>&nbsp;</small></div>
+                            <div class="stat"><span id="st-avg-lbl">Mittel</span><strong id="st-avg">&ndash;</strong><small>&nbsp;</small></div>
+                            <div class="stat"><span>Max</span><strong id="st-max">&ndash;</strong><small id="st-max-at">&nbsp;</small></div>
+                            <div class="stat"><span id="st-over-lbl">Dar&uuml;ber</span><strong id="st-over">&ndash;</strong><small>&nbsp;</small></div>
+                        </div>
+                        <div class="thr-row">
+                            <label for="thr-input" id="thr-label">Warnen &uuml;ber</label>
+                            <input type="text" inputmode="decimal" id="thr-input" class="warn-input" placeholder="&ndash;" autocomplete="off" onchange="onThresholdInput(this.value)">
+                            <span id="thr-unit"></span>
+                            <span class="thr-note" id="thr-note"></span>
+                            <button type="button" class="switch" id="thr-switch" role="switch" aria-checked="false" aria-label="Warngrenze f&uuml;r diesen Messwert" onclick="toggleThresholdSwitch()"></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tabelle -->
+        <div id="live-table-panel" class="hidden">
             <div class="scroll-table">
                 <table>
                     <thead><tr id="table-head"></tr></thead>
                     <tbody id="data-body"></tbody>
                 </table>
             </div>
-        </div>
-        
-        <br>
-        
-        <div id="export-controls-chart" class="hidden" style="margin-bottom: 15px;">
-            <button onclick="downloadCSV()">CSV Herunterladen</button>
-            <button onclick="downloadCharts()">Graphen als Bild speichern</button>
+            <div class="table-meta" id="table-meta-text"></div>
         </div>
 
-        <div id="export-controls-table" class="hidden" style="margin-bottom: 15px;">
-            <button onclick="downloadTableCSV()">Tabelle als CSV herunterladen</button>
+        <!-- Aktionen -->
+        <div class="action-bar" id="bar-running">
+            <button type="button" class="act secondary" id="btn-pause" onclick="togglePause()">Pause</button>
+            <button type="button" class="act danger" id="btn-stop-live" onclick="stopLive()">Stopp</button>
         </div>
-
-        <button class="danger" onclick="stopLive()">Messung stoppen</button>
+        <div class="action-bar hidden" id="bar-stopped">
+            <button type="button" class="act" id="btn-export-csv" onclick="exportCSV()">CSV speichern</button>
+            <button type="button" class="act secondary" id="btn-back-setup" onclick="leaveLive('setup')">Neue Messung</button>
+            <button type="button" class="act secondary compact" id="btn-live-menu" onclick="leaveLive('main')">Men&uuml;</button>
+        </div>
     </div>
 
     <div id="view-sensor-setup" class="hidden">
-    <h3>Sensor konfigurieren</h3>
+        <h3>Sensor konfigurieren</h3>
 
-    <div id="sc-sensor-status" class="hint-box" style="margin-bottom:15px;"></div>
+        <div id="sc-sensor-status" class="hint-box"></div>
 
-    <div class="input-group">
-        <label>Aktiver Sensor</label>
-        <select id="sc-sensor-type"></select>
-    </div>
-    <div id="sc-sdp-hint" class="hint-box hidden">
-        SDP810 erkannt: Bitte Variante w&auml;hlen &ndash; <strong>125Pa</strong> (Differenzdruck) oder <strong>Pitot</strong> (Luftgeschwindigkeit).
-    </div>
-    <div id="sc-ics-hint" class="hint-box hidden">
-        ICS-43434 kann nicht automatisch erkannt werden. Bitte sicherstellen, dass das Mikrofon angeschlossen ist (5-Ader-Kabel mit VCC).
-    </div>
-    <div id="sc-hmc-config" class="hidden">
         <div class="input-group">
-            <label>Volumen pro Impuls (m&sup3;)</label>
-            <input type="number" id="sc-volume-per-pulse" value="0.01" step="any" min="0" max="1000">
+            <label for="sc-sensor-type">Aktiver Sensor</label>
+            <select id="sc-sensor-type"></select>
         </div>
-        <div class="input-group">
-            <label>Impulszähler</label>
-            <div style="display:flex; gap:10px; align-items:center; margin-bottom:15px;">
-                <input type="number" id="sc-pulse-count" value="0" min="0" max="4294967295" step="1" style="flex:1; margin-bottom:0;">
-                <button class="secondary" style="width:auto; margin:0; padding:10px 15px;" onclick="document.getElementById('sc-pulse-count').value='0'">Reset</button>
+        <div id="sc-sdp-hint" class="hint-box hidden">
+            SDP810 erkannt: Bitte Variante w&auml;hlen &ndash; <strong>125Pa</strong> (Differenzdruck) oder <strong>Pitot</strong> (Luftgeschwindigkeit).
+        </div>
+        <div id="sc-ics-hint" class="hint-box hidden">
+            ICS-43434 kann nicht automatisch erkannt werden. Bitte sicherstellen, dass das Mikrofon angeschlossen ist (5-Ader-Kabel mit VCC).
+        </div>
+        <div id="sc-hmc-config" class="hidden">
+            <div class="input-group">
+                <label for="sc-volume-per-pulse">Volumen pro Impuls (m&sup3;)</label>
+                <input type="number" id="sc-volume-per-pulse" value="0.01" step="any" min="0" max="1000">
             </div>
+            <div class="input-group">
+                <label for="sc-pulse-count">Impulszähler</label>
+                <div class="input-row">
+                    <input type="number" id="sc-pulse-count" value="0" min="0" max="4294967295" step="1">
+                    <button class="secondary btn-inline" onclick="document.getElementById('sc-pulse-count').value='0'">Reset</button>
+                </div>
+            </div>
+            <div class="cal-status">
+                <span id="sc-hmc-cal-status"></span>
+            </div>
+            <button id="btn-sc-cal" class="secondary" onclick="sendCalibrate()">Magnetometer kalibrieren</button>
         </div>
-        <div style="margin-bottom:15px;">
-            <span id="sc-hmc-cal-status" style="font-weight:600;"></span>
+        <div id="sc-ds18b20-config" class="hidden">
+            <div class="hint-box">
+                DS18B20 OneWire Temperaturfühler. Bis zu 6 Sensoren am Bus.
+                <br><strong>Tipp:</strong> Fühler anfassen &rarr; Temperatur steigt &rarr; so identifizieren.
+            </div>
+            <button id="btn-sc-ds-scan" class="secondary" onclick="scanDS18B20()">Sensoren suchen</button>
+            <div id="sc-ds-probe-list"></div>
         </div>
-        <button id="btn-sc-cal" class="secondary" onclick="sendCalibrate()">Magnetometer kalibrieren</button>
-    </div>
-    <div id="sc-ds18b20-config" class="hidden">
-        <div class="hint-box">
-            DS18B20 OneWire Temperaturfühler. Bis zu 6 Sensoren am Bus.
-            <br><strong>Tipp:</strong> Fühler anfassen &rarr; Temperatur steigt &rarr; so identifizieren.
-        </div>
-        <div style="margin-bottom:15px;">
-            <button id="btn-sc-ds-scan" class="secondary" style="margin:0;" onclick="scanDS18B20()">Sensoren suchen</button>
-        </div>
-        <div id="sc-ds-probe-list"></div>
-    </div>
 
-    <h3>Sensor testen</h3>
-    <div id="sc-test-hint" class="hint-box hidden">
-        Der CO₂-Sensor (SCD40) benötigt beim ersten Test ca. 30 Sekunden Aufwärmzeit. Danach liefern weitere Tests sofort Ergebnisse.
-    </div>
-    <div id="sc-test-result" style="background:#f8f9fa; border:1px solid #edebe9; border-radius:8px; padding:12px 15px; margin-bottom:15px; min-height:40px;">
-        <span style="color:#605e5c;">Noch kein Test durchgeführt.</span>
-    </div>
-    <button id="btn-sc-test" class="secondary" onclick="testSensor()">Sensor testen</button>
+        <h3 class="section">Sensor testen</h3>
+        <div id="sc-test-hint" class="hint-box hidden">
+            Der CO₂-Sensor (SCD40) benötigt beim ersten Test ca. 30 Sekunden Aufwärmzeit. Danach liefern weitere Tests sofort Ergebnisse.
+        </div>
+        <div id="sc-test-result" class="result-box">
+            <span class="txt-muted">Noch kein Test durchgeführt.</span>
+        </div>
+        <button id="btn-sc-test" class="secondary" onclick="testSensor()">Sensor testen</button>
 
-    <div class="button-group" style="margin-top: 30px;">
-        <button id="btn-sc-save" onclick="saveSensorConfig()">Speichern</button>
-        <button class="secondary" onclick="showView('view-main')">Zurück</button>
-    </div>
+        <div class="button-group">
+            <button id="btn-sc-save" onclick="saveSensorConfig()">Speichern</button>
+            <button class="secondary" onclick="showView('view-main')">Zurück</button>
+        </div>
     </div>
 
     <div id="view-longterm-setup" class="hidden">
-    <h3>Langzeit-Einstellungen</h3>
+        <h3>Langzeit-Einstellungen</h3>
 
-    <div id="lt-load-status" class="status-box hidden"></div>
+        <div id="lt-load-status" class="status-box hidden"></div>
 
-    <div class="input-group">
-        <label>Gerätename</label>
-        <input type="text" id="lt-nodename" maxlength="19" placeholder="z.B. WetterNode">
+        <div class="input-group">
+            <label for="lt-nodename">Gerätename</label>
+            <input type="text" id="lt-nodename" maxlength="19" placeholder="z.B. WetterNode">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-project">Projekt</label>
+            <input type="text" id="lt-project" maxlength="15" placeholder="z.B. Energieberatung Müller">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-location">Installationsort</label>
+            <input type="text" id="lt-location" maxlength="15" placeholder="z.B. Wohnzimmer EG">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-nodeid">Knoten-ID (1–254)</label>
+            <input type="number" id="lt-nodeid" min="1" max="254" step="1" required placeholder="1–254">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-sleep">Schlaf-Intervall (Sekunden)</label>
+            <input type="number" id="lt-sleep" min="60" max="7200" step="1">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-minUpdate">Sende-Intervall-Max (Update nach max Anzahl Messungen)</label>
+            <input type="number" id="lt-minUpdate" min="1" max="30" step="1">
+        </div>
+
+        <div class="input-group">
+            <label for="lt-samples">Proben pro Messung (Oversampling)</label>
+            <input type="number" id="lt-samples" min="1" max="20" step="1">
+        </div>
+
+        <div class="sensor-selection">
+            <label class="sensor-row">
+                <input type="checkbox" id="lt-has-battery">
+                <span>Batteriemessung</span>
+            </label>
+        </div>
+
+        <h3 class="section">Schwellwerte</h3>
+        <div id="lt-no-sensor" class="hint-box hidden">
+            Kein Sensor konfiguriert. Bitte erst unter <strong>Sensor konfigurieren</strong> einen Sensor ausw&auml;hlen und speichern.
+        </div>
+        <div id="lt-threshold-fields"></div>
+
+        <div class="button-group">
+            <button id="btn-lt-save" onclick="sendLTCommand('start_lt')">Speichern & Starten</button>
+            <button id="btn-lt-stop" class="danger" onclick="sendLTCommand('stop_lt')">Messung Stoppen</button>
+            <button class="secondary" onclick="showView('view-main')">Zurück</button>
+        </div>
     </div>
-
-    <div class="input-group">
-        <label>Projekt</label>
-        <input type="text" id="lt-project" maxlength="15" placeholder="z.B. Energieberatung Müller">
-    </div>
-
-    <div class="input-group">
-        <label>Installationsort</label>
-        <input type="text" id="lt-location" maxlength="15" placeholder="z.B. Wohnzimmer EG">
-    </div>
-
-    <div class="input-group">
-        <label>Knoten-ID (1–254)</label>
-        <input type="number" id="lt-nodeid" min="1" max="254" step="1" required placeholder="1–254">
-    </div>
-
-    <div class="input-group">
-        <label>Schlaf-Intervall (Sekunden)</label>
-        <input type="number" id="lt-sleep" min="60" max="7200" step="1">
-    </div>
-
-    <div class="input-group">
-        <label>Sende-Intervall-Max (Update nach max Anzahl Messungen)</label>
-        <input type="number" id="lt-minUpdate" min="1" max="30" step="1">
-    </div>
-
-    <div class="input-group">
-        <label>Proben pro Messung (Oversampling)</label>
-        <input type="number" id="lt-samples" min="1" max="20" step="1">
-    </div>
-
-    <div class="sensor-selection">
-        <label class="sensor-row">
-            <input type="checkbox" id="lt-has-battery">
-            <span>Batteriemessung</span>
-        </label>
-    </div>
-
-    <h3>Schwellwerte</h3>
-    <div id="lt-no-sensor" class="hint-box hidden" style="background:#fff3cd; border-color:#ffc107;">
-        Kein Sensor konfiguriert. Bitte erst unter <strong>Sensor konfigurieren</strong> einen Sensor ausw&auml;hlen und speichern.
-    </div>
-    <div id="lt-threshold-fields"></div>
-
-    <div class="button-group" style="margin-top: 30px;">
-        <button id="btn-lt-save" onclick="sendLTCommand('start_lt')">Speichern & Starten</button>
-        <button id="btn-lt-stop" class="danger" onclick="sendLTCommand('stop_lt')">Messung Stoppen</button>
-        <button class="secondary" onclick="showView('view-main')">Zurück</button>
-    </div>
-</div>
 
     <div id="view-dfu" class="hidden">
-    <h3>Firmware Update</h3>
-    <p style="color:var(--text-secondary); font-size:0.9em;">
-        Startet den Bootloader-Modus. Dann mit der <strong>nRF Device Firmware Update</strong> App die neue Firmware hochladen.
-    </p>
+        <h3>Firmware Update</h3>
+        <p class="lead">
+            Startet den Bootloader-Modus. Dann mit der <strong>nRF Device Firmware Update</strong> App die neue Firmware hochladen.
+        </p>
 
-    <p id="dfu-status" style="color:var(--text-secondary); font-size:0.85em; text-align:center;"></p>
+        <p id="dfu-status"></p>
 
-    <div id="dfu-buttons">
-        <button onclick="rebootToBootloader()">Bootloader starten</button>
-        <button class="secondary" onclick="showView('view-main')">Zurück</button>
-    </div>
-    <button id="dfu-reconnect-btn" class="hidden" style="margin-top:15px;" onclick="returnToConnectView()">Neu verbinden</button>
+        <div id="dfu-buttons">
+            <button onclick="rebootToBootloader()">Bootloader starten</button>
+            <button class="secondary" onclick="showView('view-main')">Zurück</button>
+        </div>
+        <button id="dfu-reconnect-btn" class="hidden" onclick="returnToConnectView()">Neu verbinden</button>
     </div>
 
     <div id="view-log" class="hidden">
-    <h3>Error-Log</h3>
-    <div id="log-content" style="background:#1e1e1e; color:#d4d4d4; border-radius:8px; padding:15px; font-family:monospace; font-size:0.8em; max-height:400px; overflow-y:auto; white-space:pre-wrap;">
-        Lade...
+        <h3>Error-Log</h3>
+        <div id="log-content">Lade...</div>
+        <div class="button-group">
+            <button class="secondary" onclick="openLog()">Aktualisieren</button>
+            <button class="secondary" onclick="showView('view-main')">Zurück</button>
+        </div>
     </div>
-    <div class="button-group" style="margin-top: 20px;">
-        <button class="secondary" onclick="openLog()">Aktualisieren</button>
-        <button class="secondary" onclick="showView('view-main')">Zurück</button>
+</div>
+
+<!-- Blatt „Mehr": selten gebrauchte Dinge der Live-Ansicht -->
+<dialog class="sheet" id="sheet" aria-label="Weitere Optionen">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-row">
+        <b>Ansicht</b>
+        <div class="seg" id="view-seg" role="group" aria-label="Ansicht">
+            <button type="button" data-view="tiles" aria-pressed="true">Kacheln</button>
+            <button type="button" data-view="table" aria-pressed="false">Tabelle</button>
+        </div>
     </div>
+    <div class="sheet-row">
+        <div><b id="smooth-label">Anzeige beruhigen</b><small>Mittelt &uuml;ber 3 Sekunden. Die CSV bleibt ungegl&auml;ttet.</small></div>
+        <button type="button" class="switch" id="smooth-switch" role="switch" aria-checked="false" aria-labelledby="smooth-label" onclick="setSmoothing(!liveState.smoothing)"></button>
     </div>
+    <div class="sheet-list">
+        <button type="button" class="sheet-item" onclick="openWarnSheet()">Warngrenzen &hellip;</button>
+        <button type="button" class="sheet-item" onclick="closeSheet(); exportCSV()">CSV speichern</button>
+        <button type="button" class="sheet-item" onclick="closeSheet(); exportPNG()">Verlauf als Bild speichern</button>
+        <button type="button" class="sheet-item" id="sheet-reset" onclick="closeSheet(); resetLiveStats()">Min / Max / Verlauf zur&uuml;cksetzen</button>
+        <button type="button" class="sheet-item" onclick="closeSheet()">Schlie&szlig;en</button>
+    </div>
+</dialog>
+
+<!-- Blatt „Warngrenzen": pro Messwert an/aus + Wert, wird im Telefon gemerkt -->
+<dialog class="sheet" id="warn-sheet" aria-labelledby="warn-sheet-title">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h4 class="sheet-title" id="warn-sheet-title">Warngrenzen</h4>
+    <p class="sheet-intro">Ab welchem Wert wird ein Messwert farbig markiert? Gilt nur f&uuml;r die Anzeige und wird auf diesem Ger&auml;t gemerkt.</p>
+    <div id="warn-list"></div>
+    <p id="warn-empty" class="sheet-intro hidden">Kein Sensor konfiguriert.</p>
+    <div class="sheet-actions">
+        <button type="button" class="act secondary" onclick="resetWarnSettings()">Auf Standard zur&uuml;cksetzen</button>
+        <button type="button" class="act compact" onclick="closeWarnSheet()">Fertig</button>
+    </div>
+</dialog>
 
 <script src="app.js"></script>
+<script src="live.js"></script>
+<script>
+// Demo-Modus (Vorschau ohne Bluetooth): wird ausschließlich mit ?demo=1 geladen.
+if (new URLSearchParams(window.location.search).get('demo') === '1') {
+    const demoScript = document.createElement('script');
+    demoScript.src = 'demo.js';
+    document.body.appendChild(demoScript);
+}
+</script>
 </body>
 </html>

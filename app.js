@@ -39,7 +39,6 @@ let gatt = null;
 let svc = null;
 let chars = {};
 let sensorMetadata = [];
-let charts = {};
 let liveBuffer = "";
 let configBuffer = "";
 let disconnectTimer = null;
@@ -156,7 +155,8 @@ function showToast(msg, durationMs = 4000) {
     if (!toast) {
         toast = document.createElement('div');
         toast.id = 'app-toast';
-        toast.style.cssText = 'position:fixed;bottom:30px;left:50%;transform:translateX(-50%);background:#323130;color:#fff;padding:12px 24px;border-radius:8px;font-size:14px;z-index:9999;opacity:0;transition:opacity 0.3s;pointer-events:none;text-align:center;max-width:90%;box-shadow:0 4px 12px rgba(0,0,0,0.25);';
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
         document.body.appendChild(toast);
     }
     toast.textContent = msg;
@@ -209,16 +209,10 @@ function hideStatusBox(id) {
 function setSensorStatusBox(html, type = 'info', showReconnect = false) {
     const statusDiv = document.getElementById('sc-sensor-status');
     if (!statusDiv) return;
-    statusDiv.style.background = '';
-    statusDiv.style.borderColor = '';
     if (type === 'success') {
-        statusDiv.className = 'hint-box';
-        statusDiv.style.background = '#dff6dd';
-        statusDiv.style.borderColor = '#107c10';
+        statusDiv.className = 'hint-box alert-success';
     } else if (type === 'warning') {
         statusDiv.className = 'hint-box';
-        statusDiv.style.background = '#fff3cd';
-        statusDiv.style.borderColor = '#ffc107';
     } else if (type === 'error') {
         statusDiv.className = 'hint-box alert-error';
     } else {
@@ -229,7 +223,6 @@ function setSensorStatusBox(html, type = 'info', showReconnect = false) {
     if (showReconnect) {
         const btn = document.createElement('button');
         btn.textContent = 'Neu verbinden';
-        btn.style.cssText = 'margin:10px 0 0 0; padding:10px 16px; font-size:14px;';
         btn.onclick = () => manualReconnect();
         statusDiv.appendChild(btn);
     }
@@ -438,6 +431,15 @@ function resetDisconnectTimer() {
     disconnectTimer = setTimeout(() => {
         if (gatt && gatt.connected) {
             console.log("Inaktivität erkannt. Trenne Verbindung zum Stromsparen...");
+            if (currentViewId === 'view-data' && liveHasData()) {
+                // Beendete Messung nicht wegwerfen: nur trennen, Daten bleiben zum Speichern sichtbar
+                reconnectRunId++;
+                reconnecting = false;
+                silentDisconnect();
+                liveOnConnectionLost();
+                showConnBanner('Verbindung wegen Inaktivität getrennt (Stromsparmodus). Die Messdaten bleiben sichtbar.', 'info', true);
+                return;
+            }
             showToast("Verbindung wegen Inaktivität getrennt (Stromsparmodus).", 6000);
             disconnectBLE();
         }
@@ -465,7 +467,9 @@ function silentDisconnect() {
 
 async function connectBLE() {
     const connectBtn = document.getElementById('btn-connect');
-    if (!navigator.bluetooth) {
+    // Nur im Demo-Modus (?demo=1, demo.js) gibt es window.NodeDemo mit simuliertem Bluetooth
+    const bluetooth = (window.NodeDemo && window.NodeDemo.bluetooth) || navigator.bluetooth;
+    if (!bluetooth) {
         setStatusBox('connect-status', 'Web Bluetooth wird von diesem Browser nicht unterstützt. Bitte Chrome oder Edge verwenden.', 'error');
         return;
     }
@@ -483,7 +487,7 @@ async function connectBLE() {
         }
         setStatusBox('connect-status', 'Gerät auswählen...', 'info');
 
-        const selectedDevice = await navigator.bluetooth.requestDevice({ filters: [{ services: [UUID_SVC] }] });
+        const selectedDevice = await bluetooth.requestDevice({ filters: [{ services: [UUID_SVC] }] });
 
         // Vorheriges Gerät sauber abmelden
         if (device && device !== selectedDevice) {
@@ -596,20 +600,20 @@ function handleStatus(ev) {
     } else if (status === 'warmup') {
         if (btn && testInProgress) btn.textContent = 'Aufwärmen...';
         if (resultDiv && testInProgress) {
-            resultDiv.innerHTML = '<span style="color:#605e5c;">Sensor wärmt auf... Bitte warten.</span>';
+            resultDiv.innerHTML = '<span style="color:var(--text-secondary);">Sensor wärmt auf... Bitte warten.</span>';
         }
     } else if (status === 'test_start') {
         if (btn && testInProgress) btn.textContent = 'Messung läuft...';
     } else if (status === 'cal_start') {
         const cs = document.getElementById('sc-hmc-cal-status');
-        if (cs) { cs.textContent = 'Kalibrierung läuft...'; cs.style.color = '#605e5c'; }
+        if (cs) { cs.textContent = 'Kalibrierung läuft...'; cs.style.color = 'var(--text-secondary)'; }
     } else if (status === 'cal_ok') {
-        finishCalibrationUI('Kalibrierung erfolgreich!', '#107c10');
+        finishCalibrationUI('Kalibrierung erfolgreich!', 'var(--ok)');
     } else if (status === 'cal_fail') {
-        finishCalibrationUI('Kalibrierung fehlgeschlagen', '#d83b01');
+        finishCalibrationUI('Kalibrierung fehlgeschlagen', 'var(--alert)');
     } else if (status === 'ds_scanning') {
         const list = document.getElementById('sc-ds-probe-list');
-        if (list) list.innerHTML = '<p style="color:#605e5c;">Scanne OneWire-Bus...</p>';
+        if (list) list.innerHTML = '<p style="color:var(--text-secondary);">Scanne OneWire-Bus...</p>';
     } else if (status === 'ds_done') {
         // Config-Push kommt automatisch mit den Ergebnissen
     } else if (status === 'dfu_reboot') {
@@ -690,7 +694,7 @@ function dispatchParsedJson(type, data) {
 
     if (type === "live") {
         if (data.v && typeof data.v === 'object') {
-            updateUI(data);
+            onLiveData(data);   // live.js
         }
         return;
     }
@@ -803,16 +807,16 @@ function applyTestResult(data) {
     if (!resultDiv) return;
 
     if (data.error) {
-        resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">${escapeHTML(String(data.error))}</span>`;
+        resultDiv.innerHTML = `<span style="color:var(--alert); font-weight:600;">${escapeHTML(String(data.error))}</span>`;
     } else if (data.v && typeof data.v === 'object') {
         let html = '';
         for (const [key, val] of Object.entries(data.v)) {
             html += `<div style="display:flex; justify-content:space-between; padding:4px 0;">
                 <span style="font-weight:500;">${escapeHTML(String(key))}</span>
-                <span style="font-weight:600; color:#0078d4;">${escapeHTML(String(val))}</span>
+                <span style="font-weight:600; color:var(--primary);">${escapeHTML(String(val))}</span>
             </div>`;
         }
-        resultDiv.innerHTML = html || '<span style="color:#605e5c;">Keine Messwerte erhalten.</span>';
+        resultDiv.innerHTML = html || '<span style="color:var(--text-secondary);">Keine Messwerte erhalten.</span>';
     }
 }
 
@@ -853,12 +857,12 @@ function renderDeviceInfo(config) {
     }
 
     // Error-Log-Button ggf. mit Fehlerzähler ergänzen
-    const logBtn = document.getElementById('btn-open-log');
-    if (logBtn) {
+    const logLabel = document.getElementById('btn-open-log-label');
+    if (logLabel) {
         if (typeof config.errCnt === 'number' && config.errCnt > 0) {
-            logBtn.textContent = `Error-Log (${config.errCnt})`;
+            logLabel.textContent = `Error-Log (${config.errCnt})`;
         } else {
-            logBtn.textContent = 'Error-Log';
+            logLabel.textContent = 'Error-Log';
         }
     }
 
@@ -949,9 +953,9 @@ function applyConfig(config) {
     if (!sensorSaveInProgress) {
         if (config.sensorState === 'active' && sensorMetadata.length > 0) {
             const names = sensorMetadata.filter(s => s.name !== 'Battery').map(s => escapeHTML(s.data)).join(', ');
-            setSensorStatusBox(`<span style="color:#107c10; font-weight:600;">Sensor aktiv:</span> ${names}`, 'success');
+            setSensorStatusBox(`<span style="color:var(--ok); font-weight:600;">Sensor aktiv:</span> ${names}`, 'success');
         } else {
-            setSensorStatusBox('<span style="color:#8a6d3b; font-weight:600;">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
+            setSensorStatusBox('<span style="color:var(--warn); font-weight:600;">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
         }
 
         const sel = document.getElementById('sc-sensor-type');
@@ -978,10 +982,10 @@ function applyConfig(config) {
             const calStatus = document.getElementById('sc-hmc-cal-status');
             if (config.magCalibrated) {
                 calStatus.textContent = "Kalibriert (Schwelle: " + (Number(config.magThreshold) || 0).toFixed(1) + " µT)";
-                calStatus.style.color = "#107c10";
+                calStatus.style.color = "var(--ok)";
             } else {
                 calStatus.textContent = "Nicht kalibriert";
-                calStatus.style.color = "#d83b01";
+                calStatus.style.color = "var(--alert)";
             }
         }
 
@@ -1030,46 +1034,6 @@ function renderThresholdFields(channels) {
                        value="${thrVal}" step="any" min="0" max="${MAX_THRESHOLD_VALUE}" required>
             </div>`;
     });
-}
-
-function updateUI(data) {
-    const time = new Date().toLocaleTimeString();
-    const values = data.v;
-    if (!values || !sensorMetadata) return;
-
-    const activeIds = Array.from(document.querySelectorAll('.live-sel:checked')).map(el => el.value);
-
-    let row = `<td>${time}</td>`;
-    sensorMetadata.forEach(meta => {
-        const idStr = meta.id.toString();
-
-        if (activeIds.includes(idStr)) {
-            const val = values[idStr];
-            const parsed = (val !== undefined && val !== null) ? parseFloat(val) : NaN;
-            const numericVal = Number.isFinite(parsed) ? parsed : null;
-            const displayVal = (numericVal !== null) ? numericVal.toFixed(2) : '-';
-
-            row += `<td>${displayVal}</td>`;
-
-            if (charts[meta.id]) {
-                const chart = charts[meta.id];
-                chart.data.labels.push(time);
-                chart.data.datasets[0].data.push(numericVal);
-
-                if (chart.data.labels.length > 40) {
-                    chart.data.labels.shift();
-                    chart.data.datasets[0].data.shift();
-                }
-                chart.update('none');
-            }
-        }
-    });
-
-    const tbody = document.getElementById('data-body');
-    if (tbody) {
-        tbody.insertAdjacentHTML('afterbegin', `<tr>${row}</tr>`);
-        if (tbody.rows.length > 100) tbody.deleteRow(100);
-    }
 }
 
 // --- FORMULAR-VALIDIERUNG ---
@@ -1563,36 +1527,6 @@ async function sendLTCommand(cmd) {
     }
 }
 
-// --- CHARTS ---
-
-function createLiveChart(ctx) {
-    return new Chart(ctx, {
-        type: 'line',
-        data: { labels: [], datasets: [{
-            data: [],
-            borderColor: '#0078d4',
-            backgroundColor: 'rgba(0,120,212,0.1)',
-            borderWidth: 2, pointRadius: 0, tension: 0.2, fill: true
-        }] },
-        options: {
-            responsive: true, maintainAspectRatio: false, animation: false,
-            scales: {
-                x: { display: true, grid: { display: false }, ticks: { maxTicksLimit: 5 } },
-                y: { beginAtZero: false, grace: '15%', ticks: { font: { size: 10 } } }
-            },
-            plugins: { legend: { display: false } }
-        }
-    });
-}
-
-function initSingleChart(id, canvasId, meta) {
-    const canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (charts[id]) charts[id].destroy();
-    charts[id] = createLiveChart(ctx);
-}
-
 // --- HELFER & NAVIGATION ---
 
 function resetAppState() {
@@ -1621,11 +1555,7 @@ function resetAppState() {
     calInProgress = false;
     dsScanInProgress = false;
 
-    Object.values(charts).forEach(c => c.destroy());
-    charts = {};
-
-    const tbody = document.getElementById('data-body');
-    if (tbody) tbody.innerHTML = "";
+    liveReset();   // live.js: Messung, Verlauf und Timer verwerfen
 
     const resetBanner = document.getElementById('cfg-reset-banner');
     if (resetBanner) resetBanner.classList.add('hidden');
@@ -1633,8 +1563,8 @@ function resetAppState() {
     if (infoBox) { infoBox.innerHTML = ""; infoBox.classList.add('hidden'); }
     const idBadge = document.getElementById('display-node-id');
     if (idBadge) idBadge.classList.add('hidden');
-    const logBtn = document.getElementById('btn-open-log');
-    if (logBtn) logBtn.textContent = 'Error-Log';
+    const logLabel = document.getElementById('btn-open-log-label');
+    if (logLabel) logLabel.textContent = 'Error-Log';
     updateLtBadge(undefined);
 }
 
@@ -1643,6 +1573,9 @@ async function onDisconnected() {
     clearTimeout(disconnectTimer);
     cancelAllWaiters();
     detachCharListeners();
+
+    // Laufende Live-Messung sauber beenden; die Messdaten bleiben in der Ansicht stehen
+    liveOnConnectionLost();
 
     if (manualDisconnect) {
         manualDisconnect = false;
@@ -1707,7 +1640,8 @@ async function onDisconnected() {
                 reconnecting = false;
                 hideConnBanner();
                 hideStatusBox('connect-status');
-                if (currentViewId === 'view-connect' || currentViewId === 'view-data') {
+                if (currentViewId === 'view-connect' || (currentViewId === 'view-data' && !liveHasData())) {
+                    // Beendete Live-Messung mit Daten bleibt sichtbar (CSV noch speicherbar)
                     showView('view-main');
                 } else if (currentViewId === 'view-longterm-setup') {
                     hideStatusBox('lt-load-status');
@@ -1762,27 +1696,9 @@ function showView(id) {
     document.querySelectorAll('.card > div[id^="view-"]').forEach(div => div.classList.add('hidden'));
     const target = document.getElementById(id);
     if (target) target.classList.remove('hidden');
-}
-
-function renderLiveConfig() {
-    clearFieldErrors('#view-live-setup');
-    const container = document.getElementById('live-sensor-options');
-    container.innerHTML = "";
-
-    const noSensorHint = document.getElementById('live-no-sensor');
-    if (sensorMetadata.length === 0) {
-        if (noSensorHint) noSensorHint.classList.remove('hidden');
-    } else {
-        if (noSensorHint) noSensorHint.classList.add('hidden');
-        sensorMetadata.forEach(s => {
-            container.innerHTML += `
-                <label class="sensor-row">
-                    <input type="checkbox" class="live-sel" value="${escapeHTML(String(s.id))}" checked>
-                    <span><strong>${escapeHTML(s.data)}</strong> (${escapeHTML(s.name)})</span>
-                </label>`;
-        });
-    }
-    showView('view-live-setup');
+    // Live-Ansicht hat unten eine feste Aktionsleiste -> Toast darüber anzeigen
+    document.body.classList.toggle('live-active', id === 'view-data');
+    window.scrollTo(0, 0);
 }
 
 async function openSensorConfig() {
@@ -1918,165 +1834,6 @@ async function openLongtermConfig() {
     }
 }
 
-async function startLive(mode) {
-    clearFieldErrors('#view-live-setup');
-
-    const selectedIds = Array.from(document.querySelectorAll('.live-sel:checked')).map(el => parseInt(el.value, 10));
-    if (selectedIds.length === 0) {
-        showToast("Bitte mindestens einen Sensor auswählen.", 3500);
-        return;
-    }
-
-    const rateInput = document.getElementById('live-interval');
-    const rateVal = parseStrictFloat(rateInput.value);
-    if (rateVal === null || rateVal < 0.2 || rateVal > 10) {
-        setFieldError(rateInput, 'Bitte ein Intervall zwischen 0,2 und 10 Sekunden eingeben.');
-        rateInput.focus();
-        return;
-    }
-    const rateMs = Math.round(rateVal * 1000);
-
-    if (!isConnected()) {
-        showConnBanner('Keine aktive Verbindung. Bitte neu verbinden.', 'error', true);
-        return;
-    }
-
-    const chartContainer = document.getElementById('dynamic-charts');
-    const tableHead = document.getElementById('table-head');
-
-    chartContainer.innerHTML = "";
-    tableHead.innerHTML = "<th>Zeit</th>";
-    document.getElementById('data-body').innerHTML = "";
-    Object.values(charts).forEach(c => c.destroy());
-    charts = {};
-
-    selectedIds.forEach(id => {
-        const meta = sensorMetadata.find(m => m.id === id);
-        if (!meta) return;
-        tableHead.innerHTML += `<th>${escapeHTML(meta.data)} [${escapeHTML(meta.unit)}]</th>`;
-
-        if (mode === 'chart') {
-            const canvasId = `chart-${id}`;
-            chartContainer.innerHTML += `
-                <div class="chart-card">
-                    <small>${escapeHTML(meta.data)} (${escapeHTML(meta.unit)})</small>
-                    <div style="height:120px"><canvas id="${canvasId}"></canvas></div>
-                </div>`;
-            setTimeout(() => initSingleChart(id, canvasId, meta), 100);
-        }
-    });
-
-    document.getElementById('container-table').classList.toggle('hidden', mode === 'chart');
-    document.getElementById('export-controls-chart').classList.toggle('hidden', mode !== 'chart');
-    document.getElementById('export-controls-table').classList.toggle('hidden', mode === 'chart');
-
-    try {
-        liveBuffer = "";
-        await chars.sens.writeValue(encodeText(selectedIds.join(',')));
-        await chars.rate.writeValue(new Uint32Array([rateMs]));
-        await chars.mode.writeValue(encodeText('live'));
-        showView('view-data');
-    } catch (e) {
-        console.error("Fehler beim Starten der Live-Messung:", e);
-        showToast("Fehler beim Starten: " + (e.message || e), 4500);
-    }
-}
-
-async function stopLive() {
-    try {
-        liveBuffer = "";
-        if (isConnected()) {
-            await writeCmd('back');
-        }
-        setTimeout(() => showView('view-main'), 200);
-    } catch (e) {
-        console.error("Fehler beim Beenden der Live-Messung:", e);
-        showView('view-main');
-    }
-}
-
-// --- EXPORT FUNKTIONEN ---
-
-function downloadCSV() {
-    const activeIds = Array.from(document.querySelectorAll('.live-sel:checked')).map(el => parseInt(el.value, 10));
-    const activeMeta = sensorMetadata.filter(m => activeIds.includes(m.id));
-    if (activeMeta.length === 0 || !charts[activeMeta[0].id]) {
-        showToast("Keine Daten zum Exportieren!", 3500);
-        return;
-    }
-
-    let csv = "Zeit;";
-    activeMeta.forEach(m => csv += `${m.data} [${m.unit}];`);
-    csv += "\r\n";
-
-    const labels = charts[activeMeta[0].id].data.labels;
-    for (let i = 0; i < labels.length; i++) {
-        csv += `${labels[i]};`;
-        activeMeta.forEach(m => {
-            const val = charts[m.id].data.datasets[0].data[i];
-            csv += `${val !== null && val !== undefined ? val.toString().replace('.', ',') : ''};`;
-        });
-        csv += "\r\n";
-    }
-
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Live_Messung_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-}
-
-function downloadCharts() {
-    const activeIds = Array.from(document.querySelectorAll('.live-sel:checked')).map(el => parseInt(el.value, 10));
-    if (activeIds.length === 0) {
-        showToast("Keine Graphen zum Exportieren!", 3500);
-        return;
-    }
-
-    activeIds.forEach(id => {
-        if (charts[id]) {
-            const a = document.createElement('a');
-            a.href = charts[id].toBase64Image();
-            const meta = sensorMetadata.find(m => m.id === id);
-            a.download = `Graph_${meta ? meta.data : id}.png`;
-            a.click();
-        }
-    });
-}
-
-function downloadTableCSV() {
-    let csv = "";
-
-    const ths = document.querySelectorAll('#table-head th');
-    if (ths.length === 0 || ths[0].innerText === "") {
-        showToast("Keine Tabellendaten zum Exportieren vorhanden!", 3500);
-        return;
-    }
-
-    const headers = [];
-    ths.forEach(th => headers.push(th.innerText));
-    csv += headers.join(";") + "\r\n";
-
-    const trs = document.querySelectorAll('#data-body tr');
-    trs.forEach(tr => {
-        const rowData = [];
-        tr.querySelectorAll('td').forEach(td => {
-            rowData.push(td.innerText.replace('.', ','));
-        });
-        csv += rowData.join(";") + "\r\n";
-    });
-
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Live_Tabelle_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-}
-
 // --- DS18B20 ---
 
 async function scanDS18B20() {
@@ -2090,23 +1847,23 @@ async function scanDS18B20() {
     const btn = document.getElementById('btn-sc-ds-scan');
     dsScanInProgress = true;
     if (btn) btn.disabled = true;
-    if (list) list.innerHTML = '<p style="color:#605e5c;">Suche Sensoren...</p>';
+    if (list) list.innerHTML = '<p style="color:var(--text-secondary);">Suche Sensoren...</p>';
 
     try {
         const res = await executeQueuedCommand({
             writeAction: async () => { await writeCmd('ds_scan'); },
             onStatus: (msg) => {
-                if (list) list.innerHTML = `<p style="color:#605e5c;">${escapeHTML(msg)}</p>`;
+                if (list) list.innerHTML = `<p style="color:var(--text-secondary);">${escapeHTML(msg)}</p>`;
             }
         });
 
         if (!res.ok && !res.disconnected && !reconnecting) {
             if (list) {
-                list.innerHTML = '<p style="color:#d83b01;">Sensor-Suche fehlgeschlagen (Timeout). Bitte erneut versuchen.</p>';
+                list.innerHTML = '<p style="color:var(--alert);">Sensor-Suche fehlgeschlagen (Timeout). Bitte erneut versuchen.</p>';
             }
         }
     } catch (e) {
-        if (list) list.innerHTML = `<p style="color:#d83b01;">Fehler: ${escapeHTML(e.message || String(e))}</p>`;
+        if (list) list.innerHTML = `<p style="color:var(--alert);">Fehler: ${escapeHTML(e.message || String(e))}</p>`;
     } finally {
         dsScanInProgress = false;
         if (btn && isConnected()) btn.disabled = false;
@@ -2118,7 +1875,7 @@ function renderDS18B20Probes(probes) {
     if (!list) return;
     list.innerHTML = '';
     if (!probes || probes.length === 0) {
-        list.innerHTML = '<p style="color:#d83b01;">Keine Sensoren gefunden. Kabel prüfen und erneut scannen.</p>';
+        list.innerHTML = '<p style="color:var(--alert);">Keine Sensoren gefunden. Kabel prüfen und erneut scannen.</p>';
         return;
     }
     probes.forEach((p, i) => {
@@ -2126,10 +1883,10 @@ function renderDS18B20Probes(probes) {
         const parsedTemp = (p.temp !== undefined && p.temp !== null) ? parseFloat(p.temp) : NaN;
         const tempStr = Number.isFinite(parsedTemp) ? parsedTemp.toFixed(1) + ' °C' : '–';
         list.innerHTML += `
-            <div class="ds-probe-row" data-addr="${escapeHTML(p.addr || '')}" style="background:#f8f9fa; border:1px solid #edebe9; border-radius:8px; padding:12px 15px; margin-bottom:10px;">
+            <div class="ds-probe-row" data-addr="${escapeHTML(p.addr || '')}">
                 <div style="display:flex; justify-content:space-between; margin-bottom:8px;">
-                    <span style="font-size:0.85em; color:#605e5c;">Sensor ${i + 1} (${escapeHTML(shortAddr)})</span>
-                    <span style="font-size:0.9em; font-weight:600; color:#0078d4;">${escapeHTML(tempStr)}</span>
+                    <span style="font-size:0.85em; color:var(--text-secondary);">Sensor ${i + 1} (${escapeHTML(shortAddr)})</span>
+                    <span style="font-size:0.9em; font-weight:600; color:var(--primary);">${escapeHTML(tempStr)}</span>
                 </div>
                 <input type="text" class="ds-label" value="${escapeHTML(p.label || '')}" maxlength="15" placeholder="z.B. Vorlauf HK1" style="margin-bottom:0;">
             </div>`;
@@ -2156,7 +1913,7 @@ async function testSensor() {
         testInProgress = true;
         clearTimeout(testTimeoutTimer);
         if (btn) { btn.disabled = true; btn.textContent = 'Konfiguration wird geladen...'; }
-        if (resultDiv) resultDiv.innerHTML = '<span style="color:#605e5c;">Sensor wird konfiguriert...</span>';
+        if (resultDiv) resultDiv.innerHTML = '<span style="color:var(--text-secondary);">Sensor wird konfiguriert...</span>';
 
         for (let attempt = 0; attempt <= CFG_BUSY_MAX_RETRIES; attempt++) {
             const busyBefore = cfgBusyCount;
@@ -2172,13 +1929,13 @@ async function testSensor() {
                 clearTimeout(testTimeoutTimer);
                 if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
                 if (resultDiv) {
-                    resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
+                    resultDiv.innerHTML = `<span style="color:var(--alert); font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
                 }
                 return;
             }
 
             if (btn) btn.textContent = 'Wird vorbereitet...';
-            if (resultDiv) resultDiv.innerHTML = '<span style="color:#605e5c;">Sensor wird vorbereitet...</span>';
+            if (resultDiv) resultDiv.innerHTML = '<span style="color:var(--text-secondary);">Sensor wird vorbereitet...</span>';
             await writeCmd('test');
 
             // Kurz prüfen, ob sofort cfg_busy oder cfg_err kam
@@ -2190,12 +1947,12 @@ async function testSensor() {
                 clearTimeout(testTimeoutTimer);
                 if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
                 if (resultDiv) {
-                    resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
+                    resultDiv.innerHTML = `<span style="color:var(--alert); font-weight:600;">Einstellung vom Node abgelehnt (${escapeHTML(labels)}).</span>`;
                 }
                 return;
             }
             if (cfgBusyCount > busyBefore && attempt < CFG_BUSY_MAX_RETRIES) {
-                if (resultDiv) resultDiv.innerHTML = '<span style="color:#605e5c;">Node beschäftigt – starte Test erneut...</span>';
+                if (resultDiv) resultDiv.innerHTML = '<span style="color:var(--text-secondary);">Node beschäftigt – starte Test erneut...</span>';
                 await sleep(CFG_BUSY_RETRY_DELAY_MS);
                 continue;
             }
@@ -2208,8 +1965,8 @@ async function testSensor() {
                 testInProgress = false;
                 if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
                 if (resultDiv) {
-                    resultDiv.innerHTML = '<span style="color:#d83b01; font-weight:600;">Sensor-Test fehlgeschlagen (Timeout)</span>'
-                        + '<div style="margin-top:8px; font-size:0.9em; color:#605e5c;">'
+                    resultDiv.innerHTML = '<span style="color:var(--alert); font-weight:600;">Sensor-Test fehlgeschlagen (Timeout)</span>'
+                        + '<div style="margin-top:8px; font-size:0.9em; color:var(--text-secondary);">'
                         + '• Sensor richtig angeschlossen? (Kabel prüfen)<br>'
                         + '• Richtigen Sensortyp ausgewählt?<br>'
                         + '• Bei SCD40/SCD41: 30s Aufwärmzeit abwarten</div>';
@@ -2221,7 +1978,7 @@ async function testSensor() {
         clearTimeout(testTimeoutTimer);
         if (btn) { btn.disabled = false; btn.textContent = 'Sensor testen'; }
         if (resultDiv) {
-            resultDiv.innerHTML = `<span style="color:#d83b01; font-weight:600;">Fehler: ${escapeHTML(e.message || String(e))}</span>`;
+            resultDiv.innerHTML = `<span style="color:var(--alert); font-weight:600;">Fehler: ${escapeHTML(e.message || String(e))}</span>`;
         }
     }
 }
@@ -2251,7 +2008,7 @@ async function sendCalibrate() {
     if (btn) btn.disabled = true;
     if (calStatus) {
         calStatus.textContent = "Kalibrierung läuft...";
-        calStatus.style.color = "#605e5c";
+        calStatus.style.color = "var(--text-secondary)";
     }
 
     try {
@@ -2270,11 +2027,11 @@ async function sendCalibrate() {
         clearTimeout(calTimeoutTimer);
         calTimeoutTimer = setTimeout(() => {
             if (calInProgress) {
-                finishCalibrationUI('Kalibrierung: Keine Antwort (Timeout)', '#d83b01');
+                finishCalibrationUI('Kalibrierung: Keine Antwort (Timeout)', 'var(--alert)');
             }
         }, 15000);
     } catch (e) {
-        finishCalibrationUI('Fehler: ' + (e.message || e), '#d83b01');
+        finishCalibrationUI('Fehler: ' + (e.message || e), 'var(--alert)');
     }
 }
 
