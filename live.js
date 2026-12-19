@@ -94,8 +94,8 @@ function describeChannel(meta) {
     const unit = String(meta.unit || '');
     const u = unit.toLowerCase();
     const isDb = /^db/.test(u);
-    const cfgThr = Number(meta.thr);
-    const hasCfgThr = Number.isFinite(cfgThr) && cfgThr > 0;   // 0 = im Node nicht gesetzt
+    // meta.thr ist die LoRa-Aenderungsschwelle (z. B. 3 dB fuer erneutes Senden), KEINE Warngrenze:
+    // Warngrenzen kommen nur aus CHANNEL_INFO bzw. den im Handy gespeicherten Werten.
     let decimals = 2;
     if (isDb || u === '°c' || u === '%') decimals = 1;
     else if (u === 'ppm') decimals = 0;
@@ -107,8 +107,8 @@ function describeChannel(meta) {
         hint: info.hint || '',
         order: info.order ?? 50,
         low: !!info.low,
-        defThr: hasCfgThr ? cfgThr : (info.thr ?? null),
-        thrFromNode: hasCfgThr,
+        defThr: info.thr ?? null,
+        thrFromNode: false,
         decimals,
         warnMargin: isDb ? 8 : (isBat ? 0.15 : (u === '°c' ? 1 : (u === '%' ? 5 : (u === 'ppm' ? 200 : 0)))),
         minSpan: isDb ? 12 : (u === 'v' ? 0.2 : (u === '°c' ? 1 : (u === 'ppm' ? 100 : 4)))

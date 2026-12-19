@@ -11,7 +11,7 @@
 (function () {
     'use strict';
 
-    const BATTERY = { name: 'Battery', data: 'Voltage', unit: 'V', thr: 0 };
+    const BATTERY = { name: 'Battery', data: 'Voltage', unit: 'V', thr: 0.1 };
 
     // Sensor-Profile: nur das, was die Firmware in "sensors" liefert
     const PROFILES = {
@@ -19,11 +19,11 @@
             label: 'Schallsensor',
             sensorType: 7,
             sensors: [
-                { id: 1, name: 'ICS-43434', data: 'LAeq',  unit: 'dBA', thr: 65 },
-                { id: 2, name: 'ICS-43434', data: 'LCeq',  unit: 'dBC', thr: 75 },
-                { id: 4, name: 'ICS-43434', data: 'LAmax', unit: 'dBA', thr: 80 },
-                { id: 6, name: 'ICS-43434', data: 'Tief',  unit: 'dB',  thr: 70 },
-                { id: 7, name: 'ICS-43434', data: 'Mitte', unit: 'dB',  thr: 65 },
+                { id: 1, name: 'ICS-43434', data: 'LAeq',  unit: 'dBA', thr: 3 },
+                { id: 2, name: 'ICS-43434', data: 'LCeq',  unit: 'dBC', thr: 3 },
+                { id: 4, name: 'ICS-43434', data: 'LAmax', unit: 'dBA', thr: 3 },
+                { id: 6, name: 'ICS-43434', data: 'Tief',  unit: 'dB',  thr: 6 },
+                { id: 7, name: 'ICS-43434', data: 'Mitte', unit: 'dB',  thr: 6 },
                 { id: 5, ...BATTERY }
             ]
         },
@@ -31,8 +31,8 @@
             label: 'Klimasensor',
             sensorType: 1,
             sensors: [
-                { id: 1, name: 'SHT45', data: 'temp',     unit: '°C', thr: 26 },
-                { id: 2, name: 'SHT45', data: 'humidity', unit: '%',  thr: 65 },
+                { id: 1, name: 'SHT45', data: 'temp',     unit: '°C', thr: 0.2 },
+                { id: 2, name: 'SHT45', data: 'humidity', unit: '%',  thr: 1 },
                 { id: 3, ...BATTERY }
             ]
         }
