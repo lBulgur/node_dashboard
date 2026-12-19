@@ -49,6 +49,8 @@
     const node = {
         connected: false,
         unreachable: false,         // true: Verbindungsversuche schlagen fehl (zum Testen der Banner)
+        failBackWrites: 0,          // > 0: nächste 'back'-Befehle schlagen fehl (Infinity = immer)
+        backWriteAttempts: 0,
         profileKey: 'sound',
         cfg: {
             nodeID: 12,
@@ -103,6 +105,16 @@
             const bytes = (data instanceof ArrayBuffer)
                 ? new Uint8Array(data)
                 : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+            if (this.name === 'cmd') {
+                const text = new TextDecoder().decode(bytes).trim();
+                if (text === 'back') {
+                    node.backWriteAttempts++;
+                    if (node.failBackWrites > 0) {
+                        if (Number.isFinite(node.failBackWrites)) node.failBackWrites--;
+                        throw new DOMException('Demo: Stopp-Befehl fehlgeschlagen.', 'NetworkError');
+                    }
+                }
+            }
             onWrite(this.name, bytes.slice());
         }
         async startNotifications() { return this; }

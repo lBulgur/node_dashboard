@@ -75,8 +75,23 @@ function isConnected() {
     return Boolean(gatt && gatt.connected && chars.cmd && chars.conf);
 }
 
+function hasUnsavedLiveViewData() {
+    return currentViewId === 'view-data'
+        && typeof liveHasUnsavedData === 'function'
+        && liveHasUnsavedData();
+}
+
 function isBleBusyForReload() {
-    return Boolean((gatt && gatt.connected) || reconnecting || dfuInProgress);
+    return Boolean((gatt && gatt.connected) || reconnecting || dfuInProgress || hasUnsavedLiveViewData());
+}
+
+function maybeRunPendingSwReload() {
+    if (window._pendingSwReload && !isBleBusyForReload()) {
+        window._pendingSwReload = false;
+        window.location.reload();
+        return true;
+    }
+    return false;
 }
 
 function notifyWaiters(list, value) {
@@ -157,12 +172,40 @@ function showToast(msg, durationMs = 4000) {
         toast.id = 'app-toast';
         toast.setAttribute('role', 'status');
         toast.setAttribute('aria-live', 'polite');
+        if (typeof toast.showPopover === 'function') {
+            toast.setAttribute('popover', 'manual');
+        }
         document.body.appendChild(toast);
     }
-    toast.textContent = msg;
-    toast.style.opacity = '1';
     clearTimeout(toast._timer);
-    toast._timer = setTimeout(() => { toast.style.opacity = '0'; }, durationMs);
+    clearTimeout(toast._hideTimer);
+    toast.textContent = msg;
+    if (typeof toast.showPopover === 'function') {
+        try {
+            if (toast.matches(':popover-open')) toast.hidePopover();
+            toast.showPopover();
+        } catch (_) {}
+    }
+    toast.style.opacity = '1';
+    toast._timer = setTimeout(() => {
+        toast.style.opacity = '0';
+        if (typeof toast.hidePopover === 'function') {
+            toast._hideTimer = setTimeout(() => {
+                try {
+                    if (toast.matches(':popover-open')) toast.hidePopover();
+                } catch (_) {}
+            }, 260);
+        }
+    }, durationMs);
+}
+
+function updateConnBannerCsvBtn() {
+    const btnEl = document.getElementById('conn-banner-btn');
+    const csvBtnEl = document.getElementById('conn-banner-csv-btn');
+    if (!btnEl || !csvBtnEl) return;
+    const showCsv = !btnEl.classList.contains('hidden') && hasUnsavedLiveViewData();
+    csvBtnEl.classList.toggle('hidden', !showCsv);
+    btnEl.classList.toggle('secondary', showCsv);
 }
 
 function showConnBanner(message, type = 'info', showReconnectBtn = false) {
@@ -173,11 +216,14 @@ function showConnBanner(message, type = 'info', showReconnectBtn = false) {
     banner.className = `alert-banner alert-${type}`;
     textEl.textContent = message;
     btnEl.classList.toggle('hidden', !showReconnectBtn);
+    updateConnBannerCsvBtn();
 }
 
 function hideConnBanner() {
     const banner = document.getElementById('conn-banner');
     if (banner) banner.classList.add('hidden');
+    const csvBtnEl = document.getElementById('conn-banner-csv-btn');
+    if (csvBtnEl) csvBtnEl.classList.add('hidden');
 }
 
 function setStatusBox(id, message, type = 'info', opts = {}) {
@@ -555,6 +601,11 @@ async function connectBLE() {
 }
 
 async function manualReconnect() {
+    if (hasUnsavedLiveViewData()) {
+        if (!confirm('Es gibt noch nicht gespeicherte Messdaten. Beim Neuverbinden gehen diese verloren. Trotzdem neu verbinden?')) {
+            return;
+        }
+    }
     reconnectRunId++;
     reconnecting = false;
     dfuInProgress = false;
@@ -574,9 +625,7 @@ function returnToConnectView() {
     silentDisconnect();
     resetAppState();
     showView('view-connect');
-    if (window._pendingSwReload) {
-        window.location.reload();
-    }
+    maybeRunPendingSwReload();
 }
 
 // --- STATUS- UND DATENEMPFANG ---
@@ -636,13 +685,19 @@ function showDfuRebootUI() {
 }
 
 function handleData(ev, type) {
-    resetDisconnectTimer();
     const chunk = new TextDecoder().decode(ev.target.value);
 
     if (type === "live") {
-        liveBuffer += chunk;
-        processJsonBuffer("live");
+        const running = (typeof liveState !== 'undefined' && liveState.running);
+        if (running) {
+            resetDisconnectTimer();
+            liveBuffer += chunk;
+            processJsonBuffer("live");
+        } else if (typeof maybeRetryBackOnStrayLive === 'function') {
+            maybeRetryBackOnStrayLive();
+        }
     } else {
+        resetDisconnectTimer();
         configBuffer += chunk;
         processJsonBuffer("config");
     }
@@ -951,13 +1006,6 @@ function applyConfig(config) {
 
     // --- Sensor-Status-Banner & Sensor-Config-Felder (nicht überschreiben während Speichern läuft) ---
     if (!sensorSaveInProgress) {
-        if (config.sensorState === 'active' && sensorMetadata.length > 0) {
-            const names = sensorMetadata.filter(s => s.name !== 'Battery').map(s => escapeHTML(s.data)).join(', ');
-            setSensorStatusBox(`<span style="color:var(--ok); font-weight:600;">Sensor aktiv:</span> ${names}`, 'success');
-        } else {
-            setSensorStatusBox('<span style="color:var(--warn); font-weight:600;">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
-        }
-
         const sel = document.getElementById('sc-sensor-type');
         sel.innerHTML = "";
         if (Array.isArray(config.sTypes)) {
@@ -974,6 +1022,7 @@ function applyConfig(config) {
             sel.value = sel.options[0].value;
         }
         updateSensorHints(parseInt(sel.value, 10));
+        renderSensorStatusBox();
 
         // HMC5883L-Felder
         if (config.sensorType === 6) {
@@ -1007,6 +1056,41 @@ function applyConfig(config) {
 
     // Wartende Abrufe sofort benachrichtigen
     notifyWaiters(configWaiters, 'config');
+}
+
+function getSensorTypeName(typeId) {
+    if (!Array.isArray(lastConfig.sTypes)) return '';
+    const found = lastConfig.sTypes.find(st => Number(st.id) === Number(typeId));
+    return found ? String(found.n) : '';
+}
+
+function renderSensorStatusBox() {
+    if (!hasValidConfig) return;
+    const savedType = Number(lastConfig.sensorType) || 0;
+    const savedName = getSensorTypeName(savedType);
+    const channels = sensorMetadata.filter(s => s.name !== 'Battery').map(s => escapeHTML(s.data)).join(', ');
+    const isSavedActive = lastConfig.sensorState === 'active' && sensorMetadata.length > 0;
+    const savedDesc = savedName
+        ? (channels ? `${escapeHTML(savedName)} (${channels})` : escapeHTML(savedName))
+        : (channels || 'aktiv');
+
+    const sel = document.getElementById('sc-sensor-type');
+    const selectedType = sel ? parseStrictInt(sel.value) : null;
+    const selectedName = selectedType !== null ? getSensorTypeName(selectedType) : '';
+    const differs = selectedType !== null && savedType > 0 && selectedType !== savedType;
+
+    if (differs) {
+        const savedLine = isSavedActive
+            ? `<div><span class="txt-warn">Gespeichert:</span> ${savedDesc}</div>`
+            : '<div><span class="txt-warn">Kein Sensor gespeichert.</span></div>';
+        const selLabel = selectedName ? ` (${escapeHTML(selectedName)})` : '';
+        const unsavedLine = `<div style="margin-top:4px;"><strong>Auswahl${selLabel} noch nicht gespeichert</strong> – zum Übernehmen „Speichern“ tippen.</div>`;
+        setSensorStatusBox(savedLine + unsavedLine, 'warning');
+    } else if (isSavedActive) {
+        setSensorStatusBox(`<span class="txt-ok">Gespeichert:</span> ${savedDesc}`, 'success');
+    } else {
+        setSensorStatusBox('<span class="txt-warn">Kein Sensor erkannt.</span> Bitte Sensortyp auswählen und speichern.', 'warning');
+    }
 }
 
 function updateSensorHints(typeId) {
@@ -1583,9 +1667,7 @@ async function onDisconnected() {
         hideConnBanner();
         hideStatusBox('connect-status');
         showView('view-connect');
-        if (window._pendingSwReload) {
-            window.location.reload();
-        }
+        maybeRunPendingSwReload();
         return;
     }
 
@@ -1642,6 +1724,9 @@ async function onDisconnected() {
                 hideStatusBox('connect-status');
                 if (currentViewId === 'view-connect' || (currentViewId === 'view-data' && !liveHasData())) {
                     // Beendete Live-Messung mit Daten bleibt sichtbar (CSV noch speicherbar)
+                    if (currentViewId === 'view-data' && typeof liveCleanupBeforeLeave === 'function') {
+                        liveCleanupBeforeLeave();
+                    }
                     showView('view-main');
                 } else if (currentViewId === 'view-longterm-setup') {
                     hideStatusBox('lt-load-status');
@@ -1685,9 +1770,7 @@ function disconnectBLE() {
         resetAppState();
         hideConnBanner();
         showView('view-connect');
-        if (window._pendingSwReload) {
-            window.location.reload();
-        }
+        maybeRunPendingSwReload();
     }
 }
 
@@ -2109,6 +2192,7 @@ async function rebootToBootloader() {
 document.getElementById('sc-sensor-type').addEventListener('change', function() {
     clearFieldError(this);
     updateSensorHints(parseInt(this.value, 10));
+    renderSensorStatusBox();
 });
 
 // Feldfehler beim Tippen/Ändern sofort entfernen
@@ -2118,7 +2202,9 @@ document.addEventListener('input', function(ev) {
     }
 });
 document.addEventListener('change', function(ev) {
-    if (ev.target && ev.target.classList && ev.target.classList.contains('input-error')) {
-        clearFieldError(ev.target);
+    const target = ev.target;
+    if (!target || !target.classList || !target.classList.contains('input-error')) return;
+    if (target.tagName === 'SELECT' || target.type === 'checkbox' || target.type === 'radio') {
+        clearFieldError(target);
     }
 });

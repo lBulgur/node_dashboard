@@ -22,7 +22,15 @@
             if (typeof isBleBusyForReload === 'function' && isBleBusyForReload()) {
                 window._pendingSwReload = true;
                 if (typeof showToast === 'function') {
-                    showToast('App-Update bereit – wird nach dem Trennen geladen.', 5000);
+                    const unsavedOnly = typeof hasUnsavedLiveViewData === 'function'
+                        && hasUnsavedLiveViewData()
+                        && !(typeof isConnected === 'function' && isConnected());
+                    showToast(
+                        unsavedOnly
+                            ? 'App-Update bereit – wird nach dem Speichern oder Verlassen geladen.'
+                            : 'App-Update bereit – wird nach dem Trennen geladen.',
+                        5000
+                    );
                 }
                 return;
             }
@@ -298,6 +306,11 @@
         font-size: 0.9rem;
         display: block;
     }
+    .banner-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
 
     /* --- Verbinden --- */
     #view-connect { text-align: center; padding: 16px 0 8px 0; }
@@ -484,8 +497,10 @@
     /* --- Toast --- */
     #app-toast {
         position: fixed;
-        bottom: 24px;
-        left: 50%;
+        inset: auto auto 24px 50%;
+        margin: 0;
+        border: none;
+        overflow: visible;
         transform: translateX(-50%);
         background: var(--toast-bg);
         color: var(--toast-text);
@@ -884,6 +899,23 @@
         text-align: right;
         flex-shrink: 0;
     }
+    #thr-error { margin: 6px 0 0 0; }
+    .warn-sheet-msg {
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin: 0 0 8px 0;
+        font-size: 0.82rem;
+        font-weight: 600;
+        line-height: 1.35;
+        background: var(--alert-soft);
+        color: var(--alert);
+        border: 1px solid var(--alert);
+    }
+    .warn-sheet-msg.info {
+        background: var(--primary-soft);
+        color: var(--text);
+        border-color: var(--primary-border);
+    }
 
     /* --- Tabelle --- */
     .scroll-table {
@@ -1033,7 +1065,10 @@
 <div class="card">
     <div id="conn-banner" class="alert-banner hidden" role="status">
         <div id="conn-banner-text"></div>
-        <button id="conn-banner-btn" class="hidden" onclick="manualReconnect()">Neu verbinden</button>
+        <div class="banner-actions">
+            <button id="conn-banner-csv-btn" type="button" class="hidden" onclick="exportCSV()">Erst CSV speichern</button>
+            <button id="conn-banner-btn" type="button" class="hidden" onclick="manualReconnect()">Neu verbinden</button>
+        </div>
     </div>
 
     <div id="view-connect">
@@ -1187,6 +1222,7 @@
                             <span class="thr-note" id="thr-note"></span>
                             <button type="button" class="switch" id="thr-switch" role="switch" aria-checked="false" aria-label="Warngrenze f&uuml;r diesen Messwert" onclick="toggleThresholdSwitch()"></button>
                         </div>
+                        <div id="thr-error" class="field-error hidden" role="alert"></div>
                     </div>
                 </div>
             </div>
@@ -1384,6 +1420,7 @@
     <div class="sheet-grip" aria-hidden="true"></div>
     <h4 class="sheet-title" id="warn-sheet-title">Warngrenzen</h4>
     <p class="sheet-intro">Ab welchem Wert wird ein Messwert farbig markiert? Gilt nur f&uuml;r die Anzeige und wird auf diesem Ger&auml;t gemerkt.</p>
+    <div id="warn-sheet-msg" class="warn-sheet-msg hidden" role="alert"></div>
     <div id="warn-list"></div>
     <p id="warn-empty" class="sheet-intro hidden">Kein Sensor konfiguriert.</p>
     <div class="sheet-actions">

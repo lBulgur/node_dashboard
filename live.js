@@ -42,8 +42,10 @@ const INTERVAL_HINTS = {
 const LIVE_MIN_INTERVAL_MS = 200;
 const LIVE_MAX_INTERVAL_MS = 10000;
 const MAX_SAMPLES = 20000;       // ~66 min bei 0,2 s
+const TRIM_BLOCK = 500;          // blockweise kürzen statt shift() pro Messpunkt
 const MAX_TABLE_ROWS = 150;
 const MAX_CHART_POINTS = 600;
+const BACK_RETRY_THROTTLE_MS = 1500;
 const SMOOTH_MS = 3000;
 const SPARK_MS = 60000;
 const METER_RANGE = [30, 90];    // dB
@@ -56,7 +58,9 @@ const liveState = {
     intervalMs: 1000,
     starting: false,
     stopping: false,
-    backPending: false,         // Stopp-Befehl kam nicht an -> beim Verlassen erneut senden
+    backPending: false,         // Stopp-Befehl kam nicht an -> erneut senden
+    backRetryInFlight: false,
+    lastBackRetryAt: 0,
     running: false,
     paused: false,
     frozenLen: 0,
@@ -71,11 +75,16 @@ const liveState = {
     times: [],                  // ms, gemeinsam für alle Kanäle
     series: {},                 // id -> Serie
     order: [],                  // ids in Anzeige-Reihenfolge (Kacheln)
+    tileRefs: {},               // id -> gecachte DOM-Referenzen der Kachel
     heroId: null,
     batteryId: null,            // Batterie als Chip in der Statuszeile
     startedAt: 0,
     elapsedSec: 0,
     timerInterval: null,
+    rafId: null,
+    dirtyStatus: false,
+    dirtyData: false,
+    newRowsSinceRender: 0,
     detailChart: null,
     closeToken: 0,
     axisSeconds: true
@@ -224,12 +233,43 @@ function setWarnSetting(meta, patch) {
     applyWarnSettings();
 }
 
+function showWarnSheetMsg(text, kind = 'error') {
+    const el = liveEl('warn-sheet-msg');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden', 'info');
+    if (kind === 'info') el.classList.add('info');
+}
+
+function clearWarnSheetMsg() {
+    const el = liveEl('warn-sheet-msg');
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('hidden');
+    el.classList.remove('info');
+}
+
+function showThrError(text) {
+    const el = liveEl('thr-error');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden');
+}
+
+function clearThrError() {
+    const el = liveEl('thr-error');
+    if (!el) return;
+    el.textContent = '';
+    el.classList.add('hidden');
+}
+
 function resetWarnSettings() {
     const store = loadWarnStore();
     liveState.sensors.forEach(meta => { delete store[warnKey(meta)]; });
     saveWarnStore();
     applyWarnSettings();
     renderWarnSheet();
+    showWarnSheetMsg('Warngrenzen auf Standard zurückgesetzt.', 'info');
     showToast('Warngrenzen auf Standard zurückgesetzt.', 2600);
 }
 
@@ -239,9 +279,15 @@ function applyWarnSettings() {
     all.forEach(s => {
         s.warn = warnSettings(s.meta, s.ch);
         s.thr = effectiveThr(s.warn);
-        s.st.over = s.raw.reduce((acc, v) => acc + (isOver(s, v) ? 1 : 0), 0);
+        let over = 0;
+        const raw = s.raw;
+        for (let i = 0; i < raw.length; i++) if (isOver(s, raw[i])) over++;
+        s.st.over = over;
         if (s.frozen) {
-            s.frozen.over = s.raw.slice(0, liveState.frozenLen).reduce((acc, v) => acc + (isOver(s, v) ? 1 : 0), 0);
+            let fOver = 0;
+            const fLen = Math.min(liveState.frozenLen, raw.length);
+            for (let i = 0; i < fLen; i++) if (isOver(s, raw[i])) fOver++;
+            s.frozen.over = fOver;
         }
     });
     if (all.length === 0) return;
@@ -268,17 +314,20 @@ function warnNote(warn, ch) {
 
 function openWarnSheet() {
     closeSheet();
+    clearWarnSheetMsg();
     renderWarnSheet();
     const d = liveEl('warn-sheet');
     if (!d.open) d.showModal();
 }
 
 function closeWarnSheet() {
+    clearWarnSheetMsg();
     const d = liveEl('warn-sheet');
-    if (d.open) d.close();
+    if (d && d.open) d.close();
 }
 
 function renderWarnSheet() {
+    clearWarnSheetMsg();
     const list = liveEl('warn-list');
     list.innerHTML = '';
     const items = liveState.sensors
@@ -305,14 +354,19 @@ function renderWarnSheet() {
 
         const input = row.querySelector('.warn-input');
         const sw = row.querySelector('.switch');
+        input.addEventListener('input', () => {
+            clearWarnSheetMsg();
+        });
         input.addEventListener('change', () => {
             const val = parseWarnValue(input.value);
             if (val === undefined) {
                 input.classList.add('input-error');
+                showWarnSheetMsg('Bitte eine Zahl eingeben, z. B. 65.', 'error');
                 showToast('Bitte eine Zahl eingeben, z. B. 65.', 2600);
                 return;
             }
             input.classList.remove('input-error');
+            clearWarnSheetMsg();
             setWarnSetting(meta, val === null ? { on: false } : { thr: val, on: true });
             const now = warnSettings(meta, ch);
             input.value = fmtNumberInput(now.thr);
@@ -321,10 +375,13 @@ function renderWarnSheet() {
         sw.addEventListener('click', () => {
             const cur = warnSettings(meta, ch);
             if (!cur.on && cur.thr === null) {
+                input.classList.add('input-error');
+                showWarnSheetMsg('Bitte zuerst einen Wert eintragen.', 'error');
                 showToast('Bitte zuerst einen Wert eintragen.', 2600);
                 input.focus();
                 return;
             }
+            clearWarnSheetMsg();
             setWarnSetting(meta, { on: !cur.on });
             sw.setAttribute('aria-checked', String(!cur.on));
         });
@@ -338,6 +395,7 @@ function syncThresholdRow(s) {
     const input = liveEl('thr-input');
     input.value = fmtNumberInput(warn.thr);
     input.classList.remove('input-error');
+    clearThrError();
     liveEl('thr-switch').setAttribute('aria-checked', String(warn.on));
     liveEl('thr-note').textContent = warnNote(warn, s.ch);
 }
@@ -348,9 +406,11 @@ function onThresholdInput(valStr) {
     const val = parseWarnValue(valStr);
     if (val === undefined) {
         liveEl('thr-input').classList.add('input-error');
+        showThrError('Bitte eine Zahl eingeben, z. B. 65.');
         showToast('Bitte eine Zahl eingeben, z. B. 65.', 2600);
         return;
     }
+    clearThrError();
     setWarnSetting(s.meta, val === null ? { on: false } : { thr: val, on: true });
 }
 
@@ -358,10 +418,13 @@ function toggleThresholdSwitch() {
     const s = liveState.series[liveState.expandedId];
     if (!s) return;
     if (!s.warn.on && s.warn.thr === null) {
+        liveEl('thr-input').classList.add('input-error');
+        showThrError('Bitte zuerst einen Wert eintragen.');
         showToast('Bitte zuerst einen Wert eintragen.', 2600);
         liveEl('thr-input').focus();
         return;
     }
+    clearThrError();
     setWarnSetting(s.meta, { on: !s.warn.on });
 }
 
@@ -463,9 +526,11 @@ async function startLive() {
     btn.textContent = 'Starte …';
 
     cancelDiscardArm();
+    cancelLiveRender();
     Object.assign(liveState, {
         running: true, paused: false, pending: 0, frozenLen: 0, expandedId: null,
-        exported: false, backPending: false, startedAt: Date.now(), elapsedSec: 0
+        exported: false, backPending: false, backRetryInFlight: false, lastBackRetryAt: 0,
+        startedAt: Date.now(), elapsedSec: 0
     });
     initLiveSeries();
     hideDetailNow();
@@ -510,19 +575,63 @@ async function startLive() {
     if (liveState.heroId !== null) openDetail(liveState.heroId, false);
 }
 
+async function sendBackWithRetry(maxAttempts = 3, delayMs = 180) {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        if (!isConnected()) return false;
+        try {
+            await writeCmd('back');
+            liveState.backPending = false;
+            return true;
+        } catch (e) {
+            lastErr = e;
+            console.warn(`Stopp-Befehl ('back') Versuch ${attempt}/${maxAttempts} fehlgeschlagen:`, e);
+            if (attempt < maxAttempts && isConnected()) {
+                await sleep(delayMs);
+            }
+        }
+    }
+    if (lastErr) {
+        console.error("Fehler beim Beenden der Live-Messung:", lastErr);
+    }
+    return false;
+}
+
+function maybeRetryBackOnStrayLive() {
+    if (!liveState.backPending || liveState.running || liveState.stopping || liveState.backRetryInFlight || !isConnected()) return;
+    const now = Date.now();
+    if (now - liveState.lastBackRetryAt < BACK_RETRY_THROTTLE_MS) return;
+    liveState.lastBackRetryAt = now;
+    liveState.backRetryInFlight = true;
+    writeCmd('back').then(() => {
+        liveState.backPending = false;
+        liveBuffer = "";
+    }).catch(e => {
+        console.warn("Erneuter Stopp-Befehl ('back') fehlgeschlagen:", e);
+    }).finally(() => {
+        liveState.backRetryInFlight = false;
+    });
+}
+
 async function stopLive() {
     if (!liveState.running || liveState.stopping) return;
     liveState.stopping = true;
+    let backFailed = false;
     try {
-        liveBuffer = "";
-        if (isConnected()) await writeCmd('back');
-    } catch (e) {
-        console.error("Fehler beim Beenden der Live-Messung:", e);
-        liveState.backPending = true;
+        if (isConnected()) {
+            const ok = await sendBackWithRetry(3, 180);
+            if (!ok && isConnected()) {
+                liveState.backPending = true;
+                backFailed = true;
+            }
+        }
     } finally {
         liveState.stopping = false;
     }
     finishLive('user');
+    if (backFailed) {
+        showToast('Stopp-Befehl konnte nicht gesendet werden – wird erneut versucht.', 4500);
+    }
 }
 
 // Messung beenden, Daten stehen lassen. reason: 'user' | 'lost'
@@ -532,7 +641,9 @@ function finishLive(reason) {
     liveState.paused = false;
     liveState.pending = 0;
     liveState.elapsedSec = Math.floor((Date.now() - liveState.startedAt) / 1000);
+    liveBuffer = "";
     stopSessionTimer();
+    cancelLiveRender();
     Object.values(liveState.series).forEach(s => { s.frozen = null; });
 
     const n = liveState.times.length;
@@ -553,11 +664,27 @@ function finishLive(reason) {
 
 // Aufruf aus onDisconnected(): unerwarteter Verbindungsabbruch
 function liveOnConnectionLost() {
+    liveState.backPending = false;
+    liveState.backRetryInFlight = false;
+    liveState.lastBackRetryAt = 0;
     if (liveState.running) finishLive('lost');
 }
 
 function liveHasData() {
     return liveState.times.length > 0;
+}
+
+function liveHasUnsavedData() {
+    return !liveState.exported && liveState.times.length > 0;
+}
+
+function liveCleanupBeforeLeave() {
+    cancelLiveRender();
+    cancelDiscardArm();
+    stopSessionTimer();
+    hideDetailNow();
+    closeSheet();
+    closeWarnSheet();
 }
 
 // Aufruf aus resetAppState(): alles verwerfen (Trennen, neues Gerät)
@@ -567,16 +694,15 @@ function liveReset() {
     liveState.starting = false;
     liveState.stopping = false;
     liveState.backPending = false;
+    liveState.backRetryInFlight = false;
+    liveState.lastBackRetryAt = 0;
     liveState.pending = 0;
     liveState.frozenLen = 0;
-    stopSessionTimer();
-    cancelDiscardArm();
-    hideDetailNow();
-    closeSheet();
-    closeWarnSheet();
+    liveCleanupBeforeLeave();
     liveState.times = [];
     liveState.series = {};
     liveState.order = [];
+    liveState.tileRefs = {};
     liveState.heroId = null;
     liveState.batteryId = null;
     liveState.sensors = [];
@@ -612,21 +738,18 @@ async function leaveLive(target) {
         liveState.discardTimer = setTimeout(cancelDiscardArm, 3500);
         return;
     }
-    cancelDiscardArm();
-    stopSessionTimer();
-    hideDetailNow();
+    liveCleanupBeforeLeave();
 
     if (liveState.backPending && isConnected()) {
-        try {
-            await writeCmd('back');
-            liveState.backPending = false;
-        } catch (e) {
-            console.warn("Stopp-Befehl erneut fehlgeschlagen:", e);
-        }
+        await sendBackWithRetry(2, 150);
     }
 
     if (target === 'main') showView('view-main');
     else renderLiveConfig();
+
+    if (typeof maybeRunPendingSwReload === 'function') {
+        maybeRunPendingSwReload();
+    }
 }
 
 function initLiveSeries() {
@@ -660,6 +783,70 @@ function newStats() {
     return { min: Infinity, max: -Infinity, maxAt: 0, minAt: 0, sum: 0, sumE: 0, count: 0, over: 0 };
 }
 
+function computeStats(s, n) {
+    const st = newStats();
+    const times = liveState.times;
+    const raw = s.raw;
+    const isDb = s.ch.isDb;
+    const lim = Math.min(n, raw.length);
+    for (let i = 0; i < lim; i++) {
+        const val = raw[i];
+        if (val === null) continue;
+        if (val < st.min) { st.min = val; st.minAt = times[i]; }
+        if (val > st.max) { st.max = val; st.maxAt = times[i]; }
+        st.sum += val;
+        if (isDb) st.sumE += Math.pow(10, val / 10);
+        st.count++;
+        if (isOver(s, val)) st.over++;
+    }
+    return st;
+}
+
+function scheduleLiveRender(dataChanged = true) {
+    liveState.dirtyStatus = true;
+    if (dataChanged) liveState.dirtyData = true;
+    if (liveState.rafId !== null) return;
+    liveState.rafId = requestAnimationFrame(flushLiveRender);
+}
+
+function cancelLiveRender() {
+    if (liveState.rafId !== null) {
+        cancelAnimationFrame(liveState.rafId);
+        liveState.rafId = null;
+    }
+    liveState.dirtyStatus = false;
+    liveState.dirtyData = false;
+    liveState.newRowsSinceRender = 0;
+}
+
+function flushLiveRender() {
+    liveState.rafId = null;
+    const needStatus = liveState.dirtyStatus;
+    const needData = liveState.dirtyData;
+    const newRows = liveState.newRowsSinceRender;
+    liveState.dirtyStatus = false;
+    liveState.dirtyData = false;
+    liveState.newRowsSinceRender = 0;
+
+    if (needStatus) renderStatus();
+    if (!needData) return;
+
+    if (liveState.viewMode === 'tiles') {
+        renderTiles();
+        if (liveState.expandedId !== null) updateDetail();
+    } else {
+        renderBattery();
+        if (newRows > 0) {
+            const n = visibleLen();
+            if (newRows >= MAX_TABLE_ROWS || newRows > n) {
+                renderFullTable();
+            } else {
+                prependTableRows(n - newRows, n);
+            }
+        }
+    }
+}
+
 function startSessionTimer() {
     stopSessionTimer();
     liveState.timerInterval = setInterval(() => {
@@ -683,14 +870,16 @@ function onLiveData(payload) {
     const t = Date.now();
     const times = liveState.times;
     times.push(t);
-    const idx = times.length - 1;
+    const pushIdx = times.length - 1;
+    const allSeries = Object.values(liveState.series);
 
-    Object.values(liveState.series).forEach(s => {
+    for (let k = 0; k < allSeries.length; k++) {
+        const s = allSeries[k];
         const rawIn = payload.v[String(s.id)];
         const parsed = (rawIn !== undefined && rawIn !== null) ? parseFloat(rawIn) : NaN;
         const val = Number.isFinite(parsed) ? parsed : null;
         s.raw.push(val);
-        s.disp.push(smoothedAt(s, idx));
+        s.disp.push(smoothedAt(s, pushIdx));
         if (val !== null) {
             const st = s.st;
             if (val < st.min) { st.min = val; st.minAt = t; }
@@ -700,44 +889,55 @@ function onLiveData(payload) {
             st.count++;
             if (isOver(s, val)) st.over++;
         }
-    });
+    }
 
-    if (times.length > MAX_SAMPLES) {
-        times.shift();
-        Object.values(liveState.series).forEach(s => { s.raw.shift(); s.disp.shift(); });
-        if (liveState.paused && liveState.frozenLen > 0) liveState.frozenLen--;
+    // Blockweise kürzen (statt shift() pro Messpunkt) und Statistik konsistent zum Puffer halten
+    if (times.length > MAX_SAMPLES + TRIM_BLOCK) {
+        const drop = times.length - MAX_SAMPLES;
+        times.splice(0, drop);
+        if (liveState.paused) {
+            liveState.frozenLen = Math.max(0, liveState.frozenLen - drop);
+        }
+        const retained = times.length;
+        for (let k = 0; k < allSeries.length; k++) {
+            const s = allSeries[k];
+            s.raw.splice(0, drop);
+            s.disp.splice(0, drop);
+            s.st = computeStats(s, retained);
+            if (liveState.paused && s.frozen) {
+                s.frozen = computeStats(s, liveState.frozenLen);
+            }
+        }
     }
 
     if (liveState.paused) {
         liveState.pending++;
-        renderStatus();
+        scheduleLiveRender(false);
         return;
     }
-    renderStatus();
-    if (liveState.viewMode === 'tiles') {
-        renderTiles();
-        if (liveState.expandedId !== null) updateDetail();
-    } else {
-        renderBattery();
-        prependTableRow(idx);
-    }
+    liveState.newRowsSinceRender++;
+    scheduleLiveRender(true);
 }
 
-// Mittelwert der letzten SMOOTH_MS; Pegel (dB) werden energetisch gemittelt
-function meanOf(vals, isDb) {
-    if (vals.length === 0) return null;
-    if (isDb) return 10 * Math.log10(vals.reduce((a, v) => a + Math.pow(10, v / 10), 0) / vals.length);
-    return vals.reduce((a, v) => a + v, 0) / vals.length;
-}
-
+// Mittelwert der letzten SMOOTH_MS; Pegel (dB) werden energetisch gemittelt (ohne Array-Allokation)
 function smoothedAt(s, idx) {
     const v = s.raw[idx];
     if (v === null || !liveState.smoothing) return v;
-    const times = liveState.times, vals = [];
-    for (let i = idx; i >= 0 && times[idx] - times[i] <= SMOOTH_MS; i--) {
-        if (s.raw[i] !== null) vals.push(s.raw[i]);
+    const times = liveState.times;
+    const tNow = times[idx];
+    const isDb = s.ch.isDb;
+    const raw = s.raw;
+    let acc = 0;
+    let cnt = 0;
+    for (let i = idx; i >= 0 && tNow - times[i] <= SMOOTH_MS; i--) {
+        const rv = raw[i];
+        if (rv !== null) {
+            acc += isDb ? Math.pow(10, rv / 10) : rv;
+            cnt++;
+        }
     }
-    return meanOf(vals, s.ch.isDb);
+    if (cnt === 0) return null;
+    return isDb ? 10 * Math.log10(acc / cnt) : acc / cnt;
 }
 
 function statsFor(s) {
@@ -821,10 +1021,12 @@ function setViewMode(mode) {
     liveEl('live-tiles-panel').classList.toggle('hidden', !isTiles);
     liveEl('live-table-panel').classList.toggle('hidden', isTiles);
     document.querySelectorAll('#view-seg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === mode)));
+    if (isTiles && liveState.detailChart) liveState.detailChart.resize();
     renderAll();
 }
 
 function renderAll() {
+    cancelLiveRender();
     renderStatus();
     renderBattery();
     if (liveState.viewMode === 'tiles') {
@@ -852,6 +1054,7 @@ function buildTileGrid() {
     const detail = liveEl('detail');
     liveEl('live-tiles-panel').appendChild(detail);   // vor dem Leeren in Sicherheit bringen
     grid.innerHTML = '';
+    liveState.tileRefs = {};
 
     const ids = liveState.order;
     const normalCount = ids.filter(id => id !== liveState.heroId).length;
@@ -899,6 +1102,21 @@ function buildTileGrid() {
             </span>`;
         tile.addEventListener('click', () => toggleDetail(id));
         grid.appendChild(tile);
+
+        const q = (role) => tile.querySelector(`[data-role="${role}"]`);
+        liveState.tileRefs[id] = {
+            tile,
+            val: q('val'),
+            state: q('state'),
+            stateIco: q('state-ico'),
+            stateText: q('state-text'),
+            foot: q('foot'),
+            meterFill: q('meter-fill'),
+            meterThr: q('meter-thr'),
+            note: q('note'),
+            sparkLine: q('spark-line'),
+            sparkArea: q('spark-area')
+        };
     });
 
     liveEl('bat-chip').classList.toggle('hidden', liveState.batteryId === null);
@@ -907,47 +1125,47 @@ function buildTileGrid() {
 
 function renderTiles() {
     const n = visibleLen();
-    document.querySelectorAll('#tile-grid .tile').forEach(tile => {
-        const s = liveState.series[Number(tile.dataset.id)];
-        if (!s) return;
+    const ids = liveState.order;
+    for (let idx = 0; idx < ids.length; idx++) {
+        const id = ids[idx];
+        const s = liveState.series[id];
+        const ref = liveState.tileRefs[id];
+        if (!s || !ref) continue;
+        const tile = ref.tile;
         const ch = s.ch;
         const val = lastValid(s.disp, n);
         const state = stateOf(s, val);
         const stats = statsFor(s);
-        const q = (role) => tile.querySelector(`[data-role="${role}"]`);
 
-        q('val').textContent = fmt(val, ch);
+        ref.val.textContent = fmt(val, ch);
         tile.dataset.state = state;
-        q('state-ico').textContent = STATE_ICON[state];
+        ref.stateIco.textContent = STATE_ICON[state];
         // Ohne Warngrenze bleibt die Kachel ruhig: kein Zustandstext
-        q('state').classList.toggle('hidden', val !== null && state === 'none');
-        q('state-text').textContent = val === null ? 'Warte auf Werte'
+        ref.state.classList.toggle('hidden', val !== null && state === 'none');
+        ref.stateText.textContent = val === null ? 'Warte auf Werte'
             : (state === 'none' ? '' : STATE_TEXT[ch.kind][state]);
 
         // Fußzeile: bei Pegeln der lauteste Moment, sonst die Tendenz
-        q('foot').textContent = ch.isDb
+        ref.foot.textContent = ch.isDb
             ? (stats.max !== null ? `Max ${fmt(stats.max, ch)} · ${fmtClock(stats.maxAt)}` : ' ')
             : trendText(s, n);
 
-        const fill = q('meter-fill');
-        if (fill) {
+        if (ref.meterFill) {
             const pct = (v) => Math.max(0, Math.min(100, (v - METER_RANGE[0]) / (METER_RANGE[1] - METER_RANGE[0]) * 100));
-            fill.style.width = (val === null ? 0 : pct(val)) + '%';
-            const thrEl = q('meter-thr');
-            thrEl.classList.toggle('hidden', s.thr === null);
-            if (s.thr !== null) thrEl.style.left = `calc(${pct(s.thr)}% - 1px)`;
+            ref.meterFill.style.width = (val === null ? 0 : pct(val)) + '%';
+            ref.meterThr.classList.toggle('hidden', s.thr === null);
+            if (s.thr !== null) ref.meterThr.style.left = `calc(${pct(s.thr)}% - 1px)`;
         }
 
-        const note = q('note');
-        if (note) {
+        if (ref.note) {
             const txt = heroNote(n);
-            note.textContent = txt;
-            note.classList.toggle('hidden', !txt);
+            ref.note.textContent = txt;
+            ref.note.classList.toggle('hidden', !txt);
         }
 
         tile.setAttribute('aria-expanded', String(liveState.expandedId === s.id));
-        renderSparkline(tile, s, n);
-    });
+        renderSparkline(ref, s, n);
+    }
     renderBattery();
 }
 
@@ -997,59 +1215,105 @@ function renderBattery() {
     chip.querySelector('.bat-ico i').style.width = `calc(${pct}% - 2px)`;
 }
 
-function renderSparkline(tile, s, n) {
-    const line = tile.querySelector('[data-role="spark-line"]');
-    const area = tile.querySelector('[data-role="spark-area"]');
+function renderSparkline(ref, s, n) {
+    // Versteckte Sparkline (ausgeklappte Hero-Kachel) nicht berechnen
+    if (s.id === liveState.heroId && liveState.expandedId === s.id) return;
+
+    const line = ref.sparkLine;
+    const area = ref.sparkArea;
+    if (n < 2) { line.setAttribute('d', ''); area.setAttribute('d', ''); return; }
+
     const times = liveState.times;
-    const W = 100, H = 32, pad = 3;
-    const pts = [];
-    if (n > 0) {
-        const tEnd = times[n - 1];
-        for (let i = n - 1; i >= 0 && tEnd - times[i] <= SPARK_MS; i--) {
-            if (s.disp[i] !== null) pts.push([times[i], s.disp[i]]);
-        }
-        pts.reverse();
+    const tEnd = times[n - 1];
+    const cutoff = tEnd - SPARK_MS;
+    // Erster Index im Sparkline-Fenster (binäre Suche)
+    let loIdx = 0, hiIdx = n;
+    while (loIdx < hiIdx) {
+        const mid = (loIdx + hiIdx) >> 1;
+        if (times[mid] < cutoff) loIdx = mid + 1; else hiIdx = mid;
     }
-    if (pts.length < 2) { line.setAttribute('d', ''); area.setAttribute('d', ''); return; }
+
+    const { points, yLo, yHi } = decimateRange(times, s.disp, loIdx, n, 80);
+    if (points.length < 2) { line.setAttribute('d', ''); area.setAttribute('d', ''); return; }
 
     // In der ersten Minute füllt sich die Linie von links
-    const tEnd = times[n - 1];
-    const tStart = Math.max(times[0], tEnd - SPARK_MS);
+    const W = 100, H = 32, pad = 3;
+    const tStart = Math.max(times[0], cutoff);
     const tSpan = Math.max(tEnd - tStart, 15000);
-    let lo = Infinity, hi = -Infinity;
-    pts.forEach(p => { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; });
+    let lo = yLo, hi = yHi;
     if (hi - lo < s.ch.minSpan) { const mid = (hi + lo) / 2; lo = mid - s.ch.minSpan / 2; hi = mid + s.ch.minSpan / 2; }
+    const ySpan = hi - lo;
 
-    const reduced = decimate(pts.map(p => ({ x: p[0], y: p[1] })), 80);
-    const coords = reduced.map(p => [
-        ((p.x - tStart) / tSpan) * W,
-        pad + (1 - (p.y - lo) / (hi - lo)) * (H - 2 * pad)
-    ]);
-    const d = coords.map((c, i) => `${i ? 'L' : 'M'}${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ');
+    const parts = new Array(points.length);
+    let firstX = 0, lastX = 0;
+    for (let i = 0; i < points.length; i++) {
+        const p = points[i];
+        const x = ((p.x - tStart) / tSpan) * W;
+        const y = pad + (1 - (p.y - lo) / ySpan) * (H - 2 * pad);
+        if (i === 0) firstX = x;
+        if (i === points.length - 1) lastX = x;
+        parts[i] = `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }
+    const d = parts.join(' ');
     line.setAttribute('d', d);
-    area.setAttribute('d', `${d} L${coords[coords.length - 1][0].toFixed(1)},${H} L${coords[0][0].toFixed(1)},${H} Z`);
+    area.setAttribute('d', `${d} L${lastX.toFixed(1)},${H} L${firstX.toFixed(1)},${H} Z`);
 }
 
-// Ausdünnen ohne Spitzen zu verlieren: je Abschnitt Minimum und Maximum behalten
-function decimate(points, maxPoints) {
-    if (points.length <= maxPoints) return points;
-    const buckets = Math.floor(maxPoints / 2);
-    const size = points.length / buckets;
+// Ausdünnen direkt auf den Arrays ohne Zwischen-Objekte für alle Messpunkte:
+// je Abschnitt Minimum und Maximum behalten, damit keine Spitzen verloren gehen.
+function decimateRange(times, values, fromIdx, toIdx, maxPoints) {
+    const len = toIdx - fromIdx;
     const out = [];
-    for (let b = 0; b < buckets; b++) {
-        const from = Math.floor(b * size), to = Math.min(points.length, Math.floor((b + 1) * size));
-        let lo = points[from], hi = points[from];
-        for (let i = from; i < to; i++) {
-            if (points[i].y < lo.y) lo = points[i];
-            if (points[i].y > hi.y) hi = points[i];
+    let yLo = Infinity, yHi = -Infinity;
+    if (len <= 0) return { points: out, yLo, yHi };
+
+    if (len <= maxPoints) {
+        for (let i = fromIdx; i < toIdx; i++) {
+            const y = values[i];
+            if (y === null) continue;
+            if (y < yLo) yLo = y;
+            if (y > yHi) yHi = y;
+            out.push({ x: times[i], y });
         }
-        if (lo === hi) out.push(lo);
-        else if (lo.x < hi.x) out.push(lo, hi);
-        else out.push(hi, lo);
+        return { points: out, yLo, yHi };
     }
-    const last = points[points.length - 1];
-    if (out[out.length - 1] !== last) out.push(last);
-    return out;
+
+    const buckets = Math.max(1, Math.floor(maxPoints / 2));
+    const size = len / buckets;
+    let lastValidIdx = -1;
+    let lastPushedIdx = -1;
+
+    for (let b = 0; b < buckets; b++) {
+        const bFrom = fromIdx + Math.floor(b * size);
+        const bTo = fromIdx + Math.min(len, Math.floor((b + 1) * size));
+        let loI = -1, hiI = -1;
+        let bLo = Infinity, bHi = -Infinity;
+        for (let i = bFrom; i < bTo; i++) {
+            const y = values[i];
+            if (y === null) continue;
+            lastValidIdx = i;
+            if (y < bLo) { bLo = y; loI = i; }
+            if (y > bHi) { bHi = y; hiI = i; }
+        }
+        if (loI === -1) continue;
+        if (bLo < yLo) yLo = bLo;
+        if (bHi > yHi) yHi = bHi;
+        if (loI === hiI) {
+            out.push({ x: times[loI], y: values[loI] });
+            lastPushedIdx = loI;
+        } else if (loI < hiI) {
+            out.push({ x: times[loI], y: values[loI] }, { x: times[hiI], y: values[hiI] });
+            lastPushedIdx = hiI;
+        } else {
+            out.push({ x: times[hiI], y: values[hiI] }, { x: times[loI], y: values[loI] });
+            lastPushedIdx = loI;
+        }
+    }
+
+    if (lastValidIdx !== -1 && lastPushedIdx !== lastValidIdx) {
+        out.push({ x: times[lastValidIdx], y: values[lastValidIdx] });
+    }
+    return { points: out, yLo, yHi };
 }
 
 // --- Verlauf (Chart.js v4) ---
@@ -1306,16 +1570,9 @@ function updateDetail() {
     // Erster sichtbarer Index (binäre Suche)
     let lo = 0, hi = n;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (times[mid] < xMin) lo = mid + 1; else hi = mid; }
-    const pts = [];
-    let yLo = Infinity, yHi = -Infinity;
-    for (let i = lo; i < n; i++) {
-        const y = s.disp[i];
-        if (y === null) continue;
-        pts.push({ x: times[i], y });
-        if (y < yLo) yLo = y;
-        if (y > yHi) yHi = y;
-    }
-    chart.data.datasets[0].data = decimate(pts, MAX_CHART_POINTS);
+    const dec = decimateRange(times, s.disp, lo, n, MAX_CHART_POINTS);
+    let yLo = dec.yLo, yHi = dec.yHi;
+    chart.data.datasets[0].data = dec.points;
 
     const span = xMax - xMin;
     liveState.axisSeconds = span <= 600000;
@@ -1325,7 +1582,7 @@ function updateDetail() {
 
     // y-Bereich: Mindestspanne, damit Grundrauschen nicht dramatisch aussieht;
     // bei Pegeln bleibt die Warngrenze im Bild (Abstand zur Grenze auf einen Blick)
-    if (pts.length) {
+    if (dec.points.length) {
         if (ch.isDb && s.thr !== null) { yHi = Math.max(yHi, s.thr); }
         if (yHi - yLo < ch.minSpan) { const mid = (yHi + yLo) / 2; yLo = mid - ch.minSpan / 2; yHi = mid + ch.minSpan / 2; }
         const padY = (yHi - yLo) * 0.08;
@@ -1431,8 +1688,22 @@ function rowHTML(i) {
 }
 
 function prependTableRow(i) {
+    if (i < 0 || i >= liveState.times.length) return;
     const tbody = liveEl('data-body');
     tbody.insertAdjacentHTML('afterbegin', rowHTML(i));
+    while (tbody.rows.length > MAX_TABLE_ROWS) tbody.deleteRow(tbody.rows.length - 1);
+    updateTableMeta();
+}
+
+function prependTableRows(fromIdx, toIdx) {
+    const len = liveState.times.length;
+    const start = Math.max(0, fromIdx);
+    const end = Math.min(len, toIdx);
+    if (start >= end) return;
+    const rows = [];
+    for (let i = end - 1; i >= start; i--) rows.push(rowHTML(i));
+    const tbody = liveEl('data-body');
+    tbody.insertAdjacentHTML('afterbegin', rows.join(''));
     while (tbody.rows.length > MAX_TABLE_ROWS) tbody.deleteRow(tbody.rows.length - 1);
     updateTableMeta();
 }
@@ -1468,13 +1739,22 @@ function downloadFile(href, filename) {
     a.remove();
 }
 
+function csvCell(value) {
+    const str = String(value ?? '');
+    if (/[;"\r\n]/.test(str)) {
+        return '"' + str.replace(/"/g, '""') + '"';
+    }
+    return str;
+}
+
 function exportCSV() {
     const n = liveState.times.length;
     if (n === 0) { showToast('Noch keine Messwerte vorhanden.', 2600); return; }
     const cols = tableSeries();
     const tenths = liveState.intervalMs < 1000;
     const pad = (x) => String(x).padStart(2, '0');
-    let csv = 'Datum;Zeit;' + cols.map(s => `${colName(s)} [${s.ch.unit}]`).join(';') + '\r\n';
+    const header = ['Datum', 'Zeit', ...cols.map(s => `${colName(s)} [${s.ch.unit}]`)].map(csvCell).join(';');
+    let csv = header + '\r\n';
     for (let i = 0; i < n; i++) {
         const d = new Date(liveState.times[i]);
         const date = `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}`;
@@ -1482,20 +1762,40 @@ function exportCSV() {
         csv += `${date};${fmtClock(liveState.times[i], true, tenths)};${vals.join(';')}\r\n`;
     }
     // BOM, damit Excel Umlaute und „°C" richtig liest
-    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }));
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' }));
     downloadFile(url, `Live_Messung_${fileStamp()}.csv`);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     liveState.exported = true;
     cancelDiscardArm();
-    showToast(`CSV gespeichert (${n} ${n === 1 ? 'Zeile' : 'Zeilen'}).`, 2600);
+    if (typeof updateConnBannerCsvBtn === 'function') updateConnBannerCsvBtn();
+
+    const willReload = Boolean(window._pendingSwReload && typeof isBleBusyForReload === 'function' && !isBleBusyForReload());
+    showToast(
+        willReload
+            ? `CSV gespeichert (${n} ${n === 1 ? 'Zeile' : 'Zeilen'}). App-Update wird geladen …`
+            : `CSV gespeichert (${n} ${n === 1 ? 'Zeile' : 'Zeilen'}).`,
+        2600
+    );
+    if (willReload && typeof maybeRunPendingSwReload === 'function') {
+        setTimeout(() => maybeRunPendingSwReload(), 1500);
+    }
 }
 
 function exportPNG() {
     if (liveState.times.length === 0) { showToast('Noch keine Messwerte vorhanden.', 2600); return; }
-    if (liveState.expandedId === null) {
-        const first = liveState.heroId ?? liveState.order[0] ?? liveState.batteryId;
-        if (first === null || first === undefined) return;
-        openDetail(first, true);
+    const needOpen = liveState.expandedId === null || liveState.viewMode !== 'tiles' || !liveState.detailChart;
+    if (needOpen) {
+        const targetId = liveState.expandedId ?? liveState.heroId ?? liveState.order[0] ?? liveState.batteryId;
+        if (targetId === null || targetId === undefined) return;
+        if (liveState.viewMode !== 'tiles') setViewMode('tiles');
+        if (liveState.expandedId !== targetId || !liveState.detailChart) {
+            openDetail(targetId, true);
+        } else {
+            liveState.detailChart.resize();
+            updateDetail();
+        }
+    } else {
+        updateDetail();
     }
     const chart = liveState.detailChart;
     const s = liveState.series[liveState.expandedId];
@@ -1503,7 +1803,15 @@ function exportPNG() {
 
     // Bild mit Hintergrund und Titelzeile – auch im Dunkelmodus und beim Weiterschicken lesbar
     const src = chart.canvas;
-    const dpr = src.width / Math.max(1, src.clientWidth);
+    if (src.width === 0 || src.height === 0) {
+        chart.resize();
+        chart.update('none');
+    }
+    if (src.width === 0 || src.height === 0) {
+        showToast('Verlauf konnte nicht als Bild erstellt werden.', 3000);
+        return;
+    }
+    const dpr = src.clientWidth > 0 ? (src.width / src.clientWidth) : (window.devicePixelRatio || 1);
     const pad = 16 * dpr, head = 56 * dpr;
     const out = document.createElement('canvas');
     out.width = src.width + 2 * pad;
@@ -1543,6 +1851,8 @@ function exportPNG() {
         const d = liveEl(id);
         d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
     });
+    const thrInput = liveEl('thr-input');
+    if (thrInput) thrInput.addEventListener('input', clearThrError);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', onThemeChanged);
     initChartZoom();
 })();
