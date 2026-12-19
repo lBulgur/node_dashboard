@@ -852,6 +852,8 @@
         white-space: nowrap;
     }
     .seg button:hover { background: transparent; color: var(--text); }
+    .seg-icons button { min-width: 40px; padding-left: 8px; padding-right: 8px; display: inline-flex; align-items: center; justify-content: center; }
+    .seg-icons svg { width: 18px; height: 18px; }
     .seg button[aria-pressed="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18); }
     .text-btn {
         min-height: 44px;
@@ -1165,6 +1167,14 @@
             <span class="live-pill running" id="live-status-pill"><span class="dot"></span><span id="live-status-text">Live</span></span>
             <span class="elapsed" id="live-elapsed">00:00</span>
             <span class="status-spacer"></span>
+            <div class="seg seg-icons" id="view-seg" role="group" aria-label="Ansicht">
+                <button type="button" data-view="tiles" aria-pressed="true" aria-label="Kacheln" title="Kacheln">
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
+                </button>
+                <button type="button" data-view="table" aria-pressed="false" aria-label="Tabelle" title="Tabelle">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3.5" width="14" height="13" rx="2"/><path d="M3 8h14M3 12.3h14M8 8v8.5"/></svg>
+                </button>
+            </div>
             <button type="button" class="bat-chip hidden" id="bat-chip" aria-expanded="false" onclick="toggleDetail(liveState.batteryId)">
                 <span class="bat-ico" aria-hidden="true"><i></i></span><span id="bat-text">&ndash;</span>
             </button>
@@ -1395,13 +1405,6 @@
 <!-- Blatt „Mehr": selten gebrauchte Dinge der Live-Ansicht -->
 <dialog class="sheet" id="sheet" aria-label="Weitere Optionen">
     <div class="sheet-grip" aria-hidden="true"></div>
-    <div class="sheet-row">
-        <b>Ansicht</b>
-        <div class="seg" id="view-seg" role="group" aria-label="Ansicht">
-            <button type="button" data-view="tiles" aria-pressed="true">Kacheln</button>
-            <button type="button" data-view="table" aria-pressed="false">Tabelle</button>
-        </div>
-    </div>
     <div class="sheet-row">
         <div><b id="smooth-label">Anzeige beruhigen</b><small>Mittelt &uuml;ber 3 Sekunden. Die CSV bleibt ungegl&auml;ttet.</small></div>
         <button type="button" class="switch" id="smooth-switch" role="switch" aria-checked="false" aria-labelledby="smooth-label" onclick="setSmoothing(!liveState.smoothing)"></button>

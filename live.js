@@ -1844,7 +1844,7 @@ function exportPNG() {
         btn.addEventListener('click', () => setWindowMs(Number(btn.dataset.win)));
     });
     document.querySelectorAll('#view-seg button').forEach(btn => {
-        btn.addEventListener('click', () => { setViewMode(btn.dataset.view); closeSheet(); });
+        btn.addEventListener('click', () => setViewMode(btn.dataset.view));
     });
     // Tippen neben das Blatt schließt es
     ['sheet', 'warn-sheet'].forEach(id => {
